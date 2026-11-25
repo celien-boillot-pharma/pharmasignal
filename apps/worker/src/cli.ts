@@ -1,0 +1,39 @@
+/**
+ * Admin CLI — `pnpm cli <command>`.
+ * The pg-boss scheduler (4 h cycle, connectors) arrives in phase 2; these commands are what its jobs will call.
+ */
+import { sql } from 'drizzle-orm';
+import { createDb, recomputeScores, scores } from '@pg/db';
+
+const COMMANDS: Record<string, string> = {
+  'score:recompute': 'Recalcule le score de toutes les officines avec la configuration active.',
+  'score:snapshot': 'Écrit l’instantané quotidien des scores dans score_history.',
+  help: 'Affiche cette aide.',
+};
+
+const [command = 'help'] = process.argv.slice(2);
+const { db, pool } = createDb();
+try {
+  switch (command) {
+    case 'score:recompute': {
+      const t0 = Date.now();
+      const n = await recomputeScores(db);
+      console.log(`${n} officines recalculées en ${Date.now() - t0} ms.`);
+      break;
+    }
+    case 'score:snapshot': {
+      const res = await db.execute(sql`
+        insert into score_history (organization_id, day, fit, intent, total, temperature, config_version)
+        select organization_id, current_date, fit, intent, total, temperature, config_version from ${scores}
+        on conflict (organization_id, day) do update set fit = excluded.fit, intent = excluded.intent,
+          total = excluded.total, temperature = excluded.temperature, config_version = excluded.config_version`);
+      console.log(`Instantané écrit (${res.rowCount ?? 0} lignes).`);
+      break;
+    }
+    default:
+      console.log('Commandes disponibles :');
+      for (const [k, v] of Object.entries(COMMANDS)) console.log(`  pnpm cli ${k.padEnd(16)} ${v}`);
+  }
+} finally {
+  await pool.end();
+}

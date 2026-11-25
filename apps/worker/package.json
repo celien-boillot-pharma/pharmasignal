@@ -1,0 +1,15 @@
+{
+  "name": "@pg/worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "cli": "tsx --env-file=../../.env src/cli.ts",
+    "dev": "echo 'pg-boss scheduler: phase 2 (see docs/adr/0003)'",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "echo 'worker: no unit tests yet'",
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": { "@pg/db": "workspace:*", "@pg/shared": "workspace:*", "drizzle-orm": "0.45.4" },
+  "devDependencies": { "@types/node": "22.19.1", "tsx": "4.20.6", "typescript": "5.9.3" }
+}

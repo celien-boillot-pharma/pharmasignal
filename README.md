@@ -1,0 +1,62 @@
+# Pharmagreen Signals
+
+Plateforme interne de signaux et de lead scoring des pharmacies d'officine. Constitution du projet : [`CLAUDE.md`](CLAUDE.md). Docs : [`docs/`](docs/).
+
+> **État : phase 1 (socle) + moteur de scoring.** Toutes les données sont **fictives** (600 officines de démo). Aucun connecteur externe n'est branché : rien n'est lu ni écrit dans HubSpot, Airtable, lemlist ou Brevo.
+
+## Démarrage local (moins de 10 minutes, sans Docker ni droits admin)
+
+Prérequis : Node 22 LTS et pnpm (`corepack enable`).
+
+```bash
+pnpm install
+pnpm setup          # crée .env avec des secrets locaux aléatoires (jamais commité)
+pnpm db:start       # PostgreSQL local embarqué dans .data/pg — laisser tourner dans un terminal
+```
+
+Dans un second terminal :
+
+```bash
+pnpm db:migrate
+pnpm db:seed        # données fictives + compte admin
+pnpm dev:api        # http://127.0.0.1:3001
+```
+
+Dans un troisième terminal :
+
+```bash
+pnpm dev:web        # http://localhost:5173
+```
+
+Connexion : `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`, à lire dans votre fichier `.env`.
+
+## Commandes
+
+| Commande | Rôle |
+|---|---|
+| `pnpm ci` | lint + typecheck + tests + build |
+| `pnpm test` | tests unitaires (moteur de scoring) et d'intégration (API sur la base locale) |
+| `pnpm cli score:recompute` | recalcule tous les scores avec la configuration active |
+| `pnpm cli score:snapshot` | écrit l'instantané quotidien dans `score_history` |
+| `pnpm --filter @pg/db db:generate` | génère une migration après modification de `packages/db/src/schema.ts` |
+
+## Structure
+
+```
+apps/api       Fastify : auth (sessions, argon2id), RBAC, CSRF, routes
+apps/web       React 18 + Vite + Tailwind + TanStack (Query, Table, Router, Virtual)
+apps/worker    CLI d'administration (le planificateur pg-boss arrive en phase 2)
+packages/shared  moteur de scoring PUR (computeScore), schémas Zod, rôles
+packages/db    schéma Drizzle, migrations, Postgres local, seed, service de scoring
+docs/          ARCHITECTURE, SOURCES, SCORING, ROADMAP, ADR, questions
+```
+
+## Garde-fous en place
+
+- RBAC vérifié côté serveur : une route `/api` sans déclaration de rôles **ne peut pas démarrer**.
+- Cookie de session `httpOnly` + `SameSite=Lax` (+ `Secure` en production). CSRF par jeton double et contrôle de l'origine.
+- Mots de passe hachés en argon2id. Verrouillage progressif après 5 échecs. Limitation de débit sur la connexion.
+- Secrets des connecteurs chiffrés en AES-256-GCM, jamais renvoyés au front (seulement les 4 derniers caractères).
+- Requêtes SQL paramétrées uniquement, tris sur liste blanche.
+- Journal d'audit immuable (connexion, utilisateurs, secrets, scoring, blacklists).
+- `LEMLIST_DRY_RUN=true` et `HUBSPOT_WRITE_DRY_RUN=true` par défaut.

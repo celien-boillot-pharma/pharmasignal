@@ -1,0 +1,10 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+allowBuilds:
+  "@node-rs/argon2": true
+  embedded-postgres: true
+  "@embedded-postgres/darwin-arm64": true
+  esbuild: true
+overrides:
+  pg: 8.16.3

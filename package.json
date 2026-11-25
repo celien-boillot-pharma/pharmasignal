@@ -1,0 +1,36 @@
+{
+  "name": "pharmagreen-signals",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "packageManager": "pnpm@12.23.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "db:start": "pnpm --filter @pg/db db:start",
+    "db:migrate": "pnpm --filter @pg/db db:migrate",
+    "db:seed": "pnpm --filter @pg/db db:seed",
+    "dev:api": "pnpm --filter @pg/api dev",
+    "dev:web": "pnpm --filter @pg/web dev",
+    "dev:worker": "pnpm --filter @pg/worker dev",
+    "cli": "pnpm --filter @pg/worker cli",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "build": "pnpm -r build",
+    "ci": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
+    "setup": "node scripts/setup.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.39.1",
+    "eslint": "9.39.1",
+    "prettier": "3.6.2",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.46.4",
+    "vitest": "3.2.4",
+    "eslint-plugin-react-hooks": "5.2.0",
+    "globals": "16.5.0"
+  }
+}

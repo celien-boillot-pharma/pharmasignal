@@ -1,0 +1,32 @@
+{
+  "name": "@pg/db",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "db:start": "tsx --env-file=../../.env scripts/start.ts",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "tsx --env-file=../../.env scripts/migrate.ts",
+    "db:seed": "tsx --env-file=../../.env scripts/seed.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "echo 'no db unit tests (covered by api tests)'",
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@pg/shared": "workspace:*",
+    "drizzle-orm": "0.45.4",
+    "pg": "8.16.3"
+  },
+  "devDependencies": {
+    "@node-rs/argon2": "2.0.2",
+    "@types/node": "22.19.1",
+    "@types/pg": "8.15.6",
+    "drizzle-kit": "0.31.11",
+    "embedded-postgres": "17.12.0-beta.19",
+    "tsx": "4.20.6",
+    "typescript": "5.9.3"
+  }
+}

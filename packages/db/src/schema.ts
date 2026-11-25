@@ -1,0 +1,469 @@
+import { sql } from 'drizzle-orm';
+import {
+  boolean,
+  date,
+  doublePrecision,
+  index,
+  integer,
+  jsonb,
+  numeric,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core';
+import type { Contribution, HardTriggerResult, ScoringConfig } from '@pg/shared';
+
+const id = () => uuid('id').primaryKey().defaultRandom();
+const timestamps = {
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true })
+    .notNull()
+    .defaultNow()
+    .$onUpdate(() => new Date()),
+};
+const softDelete = { deletedAt: timestamp('deleted_at', { withTimezone: true }) };
+
+// ─── Auth & audit ──────────────────────────────────────────────────────────────
+
+export const users = pgTable(
+  'users',
+  {
+    id: id(),
+    email: text('email').notNull(),
+    name: text('name').notNull(),
+    passwordHash: text('password_hash').notNull(),
+    role: text('role', { enum: ['admin', 'growth', 'reader'] }).notNull(),
+    isActive: boolean('is_active').notNull().default(true),
+    failedLoginCount: integer('failed_login_count').notNull().default(0),
+    lockedUntil: timestamp('locked_until', { withTimezone: true }),
+    lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex('users_email_lower_uq').on(sql`lower(${t.email})`)],
+);
+
+export const sessions = pgTable(
+  'sessions',
+  {
+    /** sha256 of the opaque session token (the token itself is only in the cookie). */
+    id: text('id').primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    csrfToken: text('csrf_token').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+    userAgent: text('user_agent'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('sessions_user_idx').on(t.userId)],
+);
+
+export const auditLog = pgTable(
+  'audit_log',
+  {
+    id: id(),
+    actorId: uuid('actor_id').references(() => users.id),
+    action: text('action').notNull(),
+    entity: text('entity').notNull(),
+    entityId: text('entity_id'),
+    before: jsonb('before'),
+    after: jsonb('after'),
+    ip: text('ip'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('audit_created_idx').on(t.createdAt)],
+);
+
+// ─── Core entities ─────────────────────────────────────────────────────────────
+
+export const organizations = pgTable(
+  'organizations',
+  {
+    id: id(),
+    type: text('type', { enum: ['pharmacy', 'association'] }).notNull().default('pharmacy'),
+    name: text('name').notNull(),
+    legalName: text('legal_name'),
+    normalizedName: text('normalized_name').notNull(),
+    finessEt: text('finess_et'),
+    finessEj: text('finess_ej'),
+    siret: text('siret'),
+    siren: text('siren'),
+    nafCode: text('naf_code'),
+    nafVersion: text('naf_version'),
+    addressLine: text('address_line'),
+    postalCode: text('postal_code'),
+    city: text('city'),
+    inseeCode: text('insee_code'),
+    department: text('department'),
+    region: text('region'),
+    lat: doublePrecision('lat'),
+    lng: doublePrecision('lng'),
+    phone: text('phone'),
+    website: text('website'),
+    emailGeneric: text('email_generic'),
+    groupement: text('groupement'),
+    status: text('status', { enum: ['active', 'closed', 'unknown'] }).notNull().default('active'),
+    openedAt: date('opened_at'),
+    closedAt: date('closed_at'),
+    fiscalYearEnd: text('fiscal_year_end'),
+    lastRevenue: numeric('last_revenue', { mode: 'number' }),
+    revenueYear: integer('revenue_year'),
+    headcountRange: text('headcount_range'),
+    pharmacistCount: integer('pharmacist_count'),
+    hubspotCompanyId: text('hubspot_company_id'),
+    airtableRecordId: text('airtable_record_id'),
+    lemlistCompanyId: text('lemlist_company_id'),
+    customerStatus: text('customer_status', { enum: ['prospect', 'client', 'ex_client'] }).notNull().default('prospect'),
+    dataQualityScore: integer('data_quality_score'),
+    mergedIntoId: uuid('merged_into_id'),
+    ...timestamps,
+    ...softDelete,
+  },
+  (t) => [
+    uniqueIndex('org_finess_et_uq').on(t.finessEt).where(sql`${t.finessEt} is not null and ${t.deletedAt} is null`),
+    uniqueIndex('org_siret_uq').on(t.siret).where(sql`${t.siret} is not null and ${t.deletedAt} is null`),
+    index('org_siren_idx').on(t.siren),
+    index('org_department_idx').on(t.department),
+    index('org_name_trgm_idx').using('gin', sql`${t.normalizedName} gin_trgm_ops`),
+  ],
+);
+
+export const contacts = pgTable(
+  'contacts',
+  {
+    id: id(),
+    organizationId: uuid('organization_id')
+      .notNull()
+      .references(() => organizations.id),
+    firstName: text('first_name'),
+    lastName: text('last_name'),
+    role: text('role', { enum: ['titulaire', 'co_titulaire', 'adjoint', 'preparateur', 'autre'] }).notNull(),
+    rpps: text('rpps'),
+    email: text('email'),
+    emailStatus: text('email_status', { enum: ['valid', 'risky', 'invalid', 'unknown'] }).notNull().default('unknown'),
+    phone: text('phone'),
+    linkedinUrl: text('linkedin_url'),
+    isDecisionMaker: boolean('is_decision_maker').notNull().default(false),
+    startedRoleAt: date('started_role_at'),
+    hubspotContactId: text('hubspot_contact_id'),
+    lemlistLeadId: text('lemlist_lead_id'),
+    optOut: boolean('opt_out').notNull().default(false),
+    optOutAt: timestamp('opt_out_at', { withTimezone: true }),
+    optOutSource: text('opt_out_source'),
+    mergedIntoId: uuid('merged_into_id'),
+    ...timestamps,
+    ...softDelete,
+  },
+  (t) => [
+    index('contacts_org_idx').on(t.organizationId),
+    index('contacts_email_idx').on(sql`lower(${t.email})`),
+  ],
+);
+
+export const fieldProvenance = pgTable(
+  'field_provenance',
+  {
+    id: id(),
+    entity: text('entity', { enum: ['organization', 'contact'] }).notNull(),
+    entityId: uuid('entity_id').notNull(),
+    field: text('field').notNull(),
+    value: text('value'),
+    source: text('source').notNull(),
+    fetchedAt: timestamp('fetched_at', { withTimezone: true }).notNull(),
+    confidence: doublePrecision('confidence').notNull().default(1),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('prov_entity_idx').on(t.entity, t.entityId, t.field)],
+);
+
+// ─── Ingestion ─────────────────────────────────────────────────────────────────
+
+export const rawEvents = pgTable(
+  'raw_events',
+  {
+    id: id(),
+    source: text('source').notNull(),
+    externalId: text('external_id'),
+    payload: jsonb('payload').notNull(),
+    receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
+    idempotencyHash: text('idempotency_hash').notNull(),
+    processedAt: timestamp('processed_at', { withTimezone: true }),
+    error: text('error'),
+  },
+  (t) => [uniqueIndex('raw_events_idem_uq').on(t.idempotencyHash), index('raw_events_unprocessed_idx').on(t.processedAt)],
+);
+
+export const connectors = pgTable('connectors', {
+  key: text('key').primaryKey(),
+  label: text('label').notNull(),
+  enabled: boolean('enabled').notNull().default(false),
+  mode: text('mode', { enum: ['mock', 'live'] }).notNull().default('mock'),
+  scheduleCron: text('schedule_cron'),
+  lastSuccessAt: timestamp('last_success_at', { withTimezone: true }),
+  lastError: text('last_error'),
+  cursor: jsonb('cursor'),
+  quotaUsed: integer('quota_used').notNull().default(0),
+  ...timestamps,
+});
+
+export const syncRuns = pgTable(
+  'sync_runs',
+  {
+    id: id(),
+    connectorKey: text('connector_key').notNull(),
+    job: text('job').notNull(),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+    status: text('status', { enum: ['running', 'success', 'failed'] }).notNull().default('running'),
+    readCount: integer('read_count').notNull().default(0),
+    createdCount: integer('created_count').notNull().default(0),
+    updatedCount: integer('updated_count').notNull().default(0),
+    errorCount: integer('error_count').notNull().default(0),
+    estimatedCost: numeric('estimated_cost', { mode: 'number' }).notNull().default(0),
+    error: text('error'),
+  },
+  (t) => [index('sync_runs_connector_idx').on(t.connectorKey, t.startedAt)],
+);
+
+/** Third-party secrets, AES-256-GCM encrypted. Never returned in clear to the front. */
+export const credentials = pgTable('credentials', {
+  key: text('key').primaryKey(),
+  ciphertext: text('ciphertext').notNull(),
+  iv: text('iv').notNull(),
+  authTag: text('auth_tag').notNull(),
+  keyId: text('key_id').notNull(),
+  last4: text('last4').notNull(),
+  updatedBy: uuid('updated_by').references(() => users.id),
+  ...timestamps,
+});
+
+// ─── Signals & scoring ─────────────────────────────────────────────────────────
+
+export const scoringConfigs = pgTable(
+  'scoring_configs',
+  {
+    version: integer('version').primaryKey(),
+    config: jsonb('config').$type<ScoringConfig>().notNull(),
+    active: boolean('active').notNull().default(false),
+    note: text('note'),
+    createdBy: uuid('created_by').references(() => users.id),
+    activatedAt: timestamp('activated_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('scoring_configs_one_active').on(t.active).where(sql`${t.active}`)],
+);
+
+export const signals = pgTable(
+  'signals',
+  {
+    id: id(),
+    organizationId: uuid('organization_id')
+      .notNull()
+      .references(() => organizations.id),
+    contactId: uuid('contact_id').references(() => contacts.id),
+    signalTypeKey: text('signal_type_key').notNull(),
+    occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
+    detectedAt: timestamp('detected_at', { withTimezone: true }).notNull().defaultNow(),
+    source: text('source').notNull(),
+    evidence: jsonb('evidence').$type<{ url?: string; excerpt?: string; value?: string }>().notNull().default({}),
+    confidence: doublePrecision('confidence').notNull().default(1),
+    reviewStatus: text('review_status', { enum: ['auto', 'pending', 'accepted', 'rejected'] }).notNull().default('auto'),
+    rawEventId: uuid('raw_event_id').references(() => rawEvents.id),
+    dedupKey: text('dedup_key').notNull(),
+  },
+  (t) => [
+    uniqueIndex('signals_dedup_uq').on(t.dedupKey),
+    index('signals_org_time_idx').on(t.organizationId, t.occurredAt),
+    index('signals_detected_idx').on(t.detectedAt),
+  ],
+);
+
+export const scores = pgTable(
+  'scores',
+  {
+    organizationId: uuid('organization_id')
+      .primaryKey()
+      .references(() => organizations.id),
+    fit: integer('fit').notNull(),
+    intent: integer('intent').notNull(),
+    intentRaw: doublePrecision('intent_raw').notNull(),
+    total: integer('total').notNull(),
+    temperature: text('temperature', { enum: ['hot', 'warm', 'cold'] }).notNull(),
+    excluded: boolean('excluded').notNull().default(false),
+    hardTriggers: jsonb('hard_triggers').$type<HardTriggerResult[]>().notNull(),
+    explanation: jsonb('explanation').$type<Contribution[]>().notNull(),
+    topSignalKey: text('top_signal_key'),
+    topSignalAt: timestamp('top_signal_at', { withTimezone: true }),
+    configVersion: integer('config_version').notNull(),
+    computedAt: timestamp('computed_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [index('scores_temp_total_idx').on(t.temperature, t.total)],
+);
+
+export const scoreHistory = pgTable(
+  'score_history',
+  {
+    organizationId: uuid('organization_id')
+      .notNull()
+      .references(() => organizations.id),
+    day: date('day').notNull(),
+    fit: integer('fit').notNull(),
+    intent: integer('intent').notNull(),
+    total: integer('total').notNull(),
+    temperature: text('temperature').notNull(),
+    configVersion: integer('config_version').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.organizationId, t.day] })],
+);
+
+// ─── Suppression (blacklists) ──────────────────────────────────────────────────
+
+export const suppressionLists = pgTable('suppression_lists', {
+  key: text('key').primaryKey(),
+  label: text('label').notNull(),
+  scope: text('scope', { enum: ['org', 'contact', 'email', 'domain'] }).notNull(),
+  defaultTtlDays: integer('default_ttl_days'),
+  isPermanent: boolean('is_permanent').notNull().default(false),
+  description: text('description').notNull().default(''),
+  ...timestamps,
+});
+
+export const suppressionRules = pgTable('suppression_rules', {
+  id: id(),
+  name: text('name').notNull(),
+  source: text('source', { enum: ['hubspot', 'airtable', 'lemlist', 'brevo', 'calendly', 'internal'] }).notNull(),
+  condition: jsonb('condition').notNull(),
+  action: text('action', { enum: ['add', 'remove'] }).notNull().default('add'),
+  targetListKey: text('target_list_key')
+    .notNull()
+    .references(() => suppressionLists.key),
+  ttlDays: integer('ttl_days'),
+  enabled: boolean('enabled').notNull().default(false),
+  lastRunAt: timestamp('last_run_at', { withTimezone: true }),
+  createdBy: uuid('created_by').references(() => users.id),
+  ...timestamps,
+});
+
+export const suppressionEntries = pgTable(
+  'suppression_entries',
+  {
+    id: id(),
+    listKey: text('list_key')
+      .notNull()
+      .references(() => suppressionLists.key),
+    organizationId: uuid('organization_id').references(() => organizations.id),
+    contactId: uuid('contact_id').references(() => contacts.id),
+    email: text('email'),
+    domain: text('domain'),
+    reason: text('reason').notNull(),
+    source: text('source').notNull(),
+    ruleId: uuid('rule_id').references(() => suppressionRules.id),
+    addedAt: timestamp('added_at', { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    removedAt: timestamp('removed_at', { withTimezone: true }),
+    removedReason: text('removed_reason'),
+    addedBy: uuid('added_by').references(() => users.id),
+  },
+  (t) => [
+    index('supp_org_idx').on(t.organizationId).where(sql`${t.removedAt} is null`),
+    index('supp_contact_idx').on(t.contactId).where(sql`${t.removedAt} is null`),
+    index('supp_email_idx').on(sql`lower(${t.email})`).where(sql`${t.removedAt} is null`),
+  ],
+);
+
+// ─── Lists, personalization, pushes (phases 6-7, schema ready) ─────────────────
+
+export const personalizationTemplates = pgTable('personalization_templates', {
+  id: id(),
+  name: text('name').notNull(),
+  prompt: text('prompt').notNull(),
+  fewShots: jsonb('few_shots').notNull().default([]),
+  guardrails: jsonb('guardrails').notNull().default({}),
+  ...timestamps,
+});
+
+export const lists = pgTable('lists', {
+  id: id(),
+  name: text('name').notNull(),
+  description: text('description').notNull().default(''),
+  definition: jsonb('definition').notNull(),
+  refresh: text('refresh', { enum: ['manual', 'every_run'] }).notNull().default('every_run'),
+  personalizationTemplateId: uuid('personalization_template_id').references(() => personalizationTemplates.id),
+  lemlistCampaignId: text('lemlist_campaign_id'),
+  ownerId: uuid('owner_id').references(() => users.id),
+  ...timestamps,
+  ...softDelete,
+});
+
+export const listMemberships = pgTable(
+  'list_memberships',
+  {
+    id: id(),
+    listId: uuid('list_id')
+      .notNull()
+      .references(() => lists.id),
+    organizationId: uuid('organization_id')
+      .notNull()
+      .references(() => organizations.id),
+    contactId: uuid('contact_id').references(() => contacts.id),
+    enteredAt: timestamp('entered_at', { withTimezone: true }).notNull().defaultNow(),
+    exitedAt: timestamp('exited_at', { withTimezone: true }),
+    triggerSignalId: uuid('trigger_signal_id').references(() => signals.id),
+  },
+  (t) => [index('list_members_list_idx').on(t.listId).where(sql`${t.exitedAt} is null`)],
+);
+
+export const pushBatches = pgTable('push_batches', {
+  id: id(),
+  listId: uuid('list_id').references(() => lists.id),
+  lemlistCampaignId: text('lemlist_campaign_id').notNull(),
+  status: text('status', {
+    enum: ['draft', 'pending_review', 'approved', 'pushing', 'pushed', 'partially_failed', 'cancelled'],
+  })
+    .notNull()
+    .default('draft'),
+  createdBy: uuid('created_by').references(() => users.id),
+  approvedBy: uuid('approved_by').references(() => users.id),
+  approvedAt: timestamp('approved_at', { withTimezone: true }),
+  itemCount: integer('item_count').notNull().default(0),
+  dryRun: boolean('dry_run').notNull().default(true),
+  ...timestamps,
+});
+
+export const pushItems = pgTable(
+  'push_items',
+  {
+    id: id(),
+    batchId: uuid('batch_id')
+      .notNull()
+      .references(() => pushBatches.id),
+    contactId: uuid('contact_id')
+      .notNull()
+      .references(() => contacts.id),
+    variables: jsonb('variables').notNull(),
+    excluded: boolean('excluded').notNull().default(false),
+    exclusionReason: text('exclusion_reason'),
+    status: text('status', { enum: ['pending', 'pushed', 'failed', 'deferred', 'skipped'] }).notNull().default('pending'),
+    lemlistResponse: jsonb('lemlist_response'),
+    error: text('error'),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex('push_items_batch_contact_uq').on(t.batchId, t.contactId)],
+);
+
+export const llmCalls = pgTable('llm_calls', {
+  id: id(),
+  model: text('model').notNull(),
+  purpose: text('purpose').notNull(),
+  entityId: uuid('entity_id'),
+  promptHash: text('prompt_hash').notNull(),
+  inputTokens: integer('input_tokens').notNull().default(0),
+  outputTokens: integer('output_tokens').notNull().default(0),
+  costUsd: numeric('cost_usd', { mode: 'number' }).notNull().default(0),
+  status: text('status').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});

@@ -1,0 +1,192 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { inArray, like } from 'drizzle-orm';
+import Fastify from 'fastify';
+import type { FastifyInstance } from 'fastify';
+import { createDb, credentials, users, type Db } from '@pg/db';
+import { DEFAULT_SCORING_CONFIG } from '@pg/shared';
+import { buildApp } from '../src/app.js';
+import { decryptSecret, encryptSecret } from '../src/crypto.js';
+import { loadEnv } from '../src/env.js';
+import { authPlugin } from '../src/plugins/auth.js';
+
+const hasDb = !!process.env.DATABASE_URL && !!process.env.SEED_ADMIN_PASSWORD;
+const RUN = `t${Date.now()}`;
+
+describe('crypto', () => {
+  it('round-trips AES-256-GCM secrets and detects tampering', () => {
+    const key = Buffer.alloc(32, 7).toString('base64');
+    const enc = encryptSecret('sk-live-1234567890', key, 'k1');
+    expect(enc.last4).toBe('7890');
+    expect(enc.ciphertext).not.toContain('sk-live');
+    expect(decryptSecret(enc, key)).toBe('sk-live-1234567890');
+    expect(() => decryptSecret({ ...enc, authTag: Buffer.alloc(16).toString('base64') }, key)).toThrow();
+  });
+});
+
+describe('RBAC declaration', () => {
+  it('refuses to register an /api route without config.auth', async () => {
+    const app = Fastify();
+    await app.register(authPlugin, { webOrigin: 'http://x', secureCookies: false });
+    await expect(
+      app.register(async (a) => {
+        a.get('/api/oops', async () => 'nope');
+      }).ready(),
+    ).rejects.toThrow(/config\.auth/);
+  });
+});
+
+describe.skipIf(!hasDb)('API (integration, local dev DB)', () => {
+  let app: FastifyInstance;
+  let db: Db;
+  let pool: { end: () => Promise<void> };
+  const env = loadEnv();
+  const origin = env.WEB_ORIGIN;
+
+  const login = async (email: string, password: string) => {
+    const res = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email, password }, headers: { origin } });
+    const cookie = res.cookies.find((c) => c.name === 'pg_session');
+    return { res, cookie: cookie ? `pg_session=${cookie.value}` : '', csrf: res.json<{ csrfToken?: string }>().csrfToken ?? '' };
+  };
+
+  let admin: { cookie: string; csrf: string };
+
+  beforeAll(async () => {
+    ({ db, pool } = createDb(env.DATABASE_URL));
+    app = await buildApp(env, db, { logger: false });
+    const r = await login(process.env.SEED_ADMIN_EMAIL ?? 'admin@pharmagreen.local', process.env.SEED_ADMIN_PASSWORD ?? '');
+    expect(r.res.statusCode).toBe(200);
+    admin = r;
+  });
+
+  afterAll(async () => {
+    // Users referenced by the immutable audit log cannot be deleted: deactivate test accounts instead.
+    await db.update(users).set({ isActive: false }).where(like(users.email, `%${RUN}%`));
+    await db.delete(credentials).where(inArray(credentials.key, ['bodacc']));
+    await app.close();
+    await pool.end();
+  });
+
+  it('serves /health and security headers', async () => {
+    const res = await app.inject({ method: 'GET', url: '/health' });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['x-frame-options']).toBeDefined();
+    expect(res.headers['content-security-policy']).toContain("default-src 'none'");
+  });
+
+  it('rejects unauthenticated access', async () => {
+    expect((await app.inject({ method: 'GET', url: '/api/organizations' })).statusCode).toBe(401);
+    expect((await app.inject({ method: 'GET', url: '/api/auth/me' })).statusCode).toBe(401);
+  });
+
+  it('rejects wrong credentials with a generic message', async () => {
+    const r = await login('nobody@example.test', 'whatever-123456');
+    expect(r.res.statusCode).toBe(401);
+    expect(r.res.json().message).toBe('Email ou mot de passe incorrect.');
+  });
+
+  it('sets an httpOnly SameSite=Lax session cookie', async () => {
+    const r = await login(process.env.SEED_ADMIN_EMAIL ?? '', process.env.SEED_ADMIN_PASSWORD ?? '');
+    const c = r.res.cookies.find((x) => x.name === 'pg_session');
+    expect(c?.httpOnly).toBe(true);
+    expect(c?.sameSite).toBe('Lax');
+  });
+
+  it('enforces CSRF token and Origin on mutations', async () => {
+    const payload = { config: { ...DEFAULT_SCORING_CONFIG, version: undefined } };
+    const noToken = await app.inject({ method: 'POST', url: '/api/scoring/preview', headers: { cookie: admin.cookie, origin }, payload });
+    expect(noToken.statusCode).toBe(403);
+    const badOrigin = await app.inject({
+      method: 'POST', url: '/api/scoring/preview', payload,
+      headers: { cookie: admin.cookie, origin: 'https://evil.example', 'x-csrf-token': admin.csrf },
+    });
+    expect(badOrigin.statusCode).toBe(403);
+  });
+
+  it('lets admins create users and enforces roles server-side', async () => {
+    const email = `reader-${RUN}@example.test`;
+    const password = 'Lecture-123456';
+    const created = await app.inject({
+      method: 'POST', url: '/api/admin/users',
+      headers: { cookie: admin.cookie, origin, 'x-csrf-token': admin.csrf },
+      payload: { email, name: 'Lecteur Test', role: 'reader', password },
+    });
+    expect(created.statusCode).toBe(200);
+    expect(created.json()).not.toHaveProperty('passwordHash');
+
+    const reader = await login(email, password);
+    expect(reader.res.statusCode).toBe(200);
+    const h = { cookie: reader.cookie, origin, 'x-csrf-token': reader.csrf };
+    expect((await app.inject({ method: 'GET', url: '/api/organizations', headers: h })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'GET', url: '/api/admin/users', headers: h })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'GET', url: '/api/admin/audit', headers: h })).statusCode).toBe(403);
+    const preview = await app.inject({ method: 'POST', url: '/api/scoring/preview', headers: h, payload: { config: DEFAULT_SCORING_CONFIG } });
+    expect(preview.statusCode).toBe(403);
+    const secret = await app.inject({ method: 'PUT', url: '/api/connectors/bodacc/secret', headers: h, payload: { value: 'abcdefghijk' } });
+    expect(secret.statusCode).toBe(403);
+  });
+
+  it('rejects weak passwords', async () => {
+    const res = await app.inject({
+      method: 'POST', url: '/api/admin/users',
+      headers: { cookie: admin.cookie, origin, 'x-csrf-token': admin.csrf },
+      payload: { email: `weak-${RUN}@example.test`, name: 'Weak', role: 'reader', password: 'short' },
+    });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it('locks an account after repeated failures', async () => {
+    const email = `lock-${RUN}@example.test`;
+    await app.inject({
+      method: 'POST', url: '/api/admin/users',
+      headers: { cookie: admin.cookie, origin, 'x-csrf-token': admin.csrf },
+      payload: { email, name: 'Lock', role: 'reader', password: 'Correct-123456' },
+    });
+    for (let i = 0; i < 5; i++) expect((await login(email, 'Wrong-password-1')).res.statusCode).toBe(401);
+    expect((await login(email, 'Correct-123456')).res.statusCode).toBe(429);
+  });
+
+  it('stores connector secrets encrypted and never returns them', async () => {
+    const h = { cookie: admin.cookie, origin, 'x-csrf-token': admin.csrf };
+    const put = await app.inject({ method: 'PUT', url: '/api/connectors/bodacc/secret', headers: h, payload: { value: 'test-secret-value-9876' } });
+    expect(put.json()).toEqual({ configured: true, last4: '9876' });
+    const list = await app.inject({ method: 'GET', url: '/api/connectors', headers: h });
+    expect(list.body).not.toContain('test-secret-value');
+    expect(list.json().find((c: { key: string }) => c.key === 'bodacc').secret).toEqual({ configured: true, last4: '9876' });
+  });
+
+  it('lists, filters, sorts and paginates organizations', async () => {
+    const h = { cookie: admin.cookie };
+    const res = await app.inject({ method: 'GET', url: '/api/organizations?temperature=hot&sort=intent&order=desc&pageSize=10', headers: h });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.rows.length).toBeLessThanOrEqual(10);
+    expect(body.rows.every((r: { temperature: string }) => r.temperature === 'hot')).toBe(true);
+    const intents = body.rows.map((r: { intent: number }) => r.intent);
+    expect([...intents].sort((a, b) => b - a)).toEqual(intents);
+    // SQL injection attempt in a whitelisted param is rejected by validation.
+    expect((await app.inject({ method: 'GET', url: "/api/organizations?sort=name;drop table users", headers: h })).statusCode).toBe(400);
+    // Free-text search is parameterized.
+    expect((await app.inject({ method: 'GET', url: "/api/organizations?q=%27%3B%20drop%20table%20users%3B--", headers: h })).statusCode).toBe(200);
+  });
+
+  it('returns organization detail with score explanation', async () => {
+    const list = await app.inject({ method: 'GET', url: '/api/organizations?pageSize=10', headers: { cookie: admin.cookie } });
+    const id = list.json().rows[0].id as string;
+    const res = await app.inject({ method: 'GET', url: `/api/organizations/${id}`, headers: { cookie: admin.cookie } });
+    expect(res.statusCode).toBe(200);
+    expect(Array.isArray(res.json().score.explanation)).toBe(true);
+    const missing = await app.inject({ method: 'GET', url: '/api/organizations/00000000-0000-0000-0000-000000000000', headers: { cookie: admin.cookie } });
+    expect(missing.statusCode).toBe(404);
+  });
+
+  it('previews scoring impact without writing', async () => {
+    const h = { cookie: admin.cookie, origin, 'x-csrf-token': admin.csrf };
+    const cfg = await app.inject({ method: 'GET', url: '/api/scoring/config', headers: h });
+    const { config } = cfg.json();
+    const strict = { ...config, temperature: { ...config.temperature, hotIntentMin: 90 } };
+    const res = await app.inject({ method: 'POST', url: '/api/scoring/preview', headers: h, payload: { config: strict } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().scored).toBeGreaterThan(0);
+    expect(res.json().transitions).toBeTypeOf('object');
+  });
+});
