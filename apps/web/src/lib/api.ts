@@ -16,7 +16,10 @@ export const setCsrfToken = (t: string): void => {
 
 type Query = Record<string, string | number | boolean | undefined | null>;
 
-export async function api<T>(path: string, opts: { method?: string; body?: unknown; query?: Query } = {}): Promise<T> {
+export async function api<T>(
+  path: string,
+  opts: { method?: string; body?: unknown; query?: Query } = {},
+): Promise<T> {
   const method = opts.method ?? 'GET';
   const qs = opts.query
     ? '?' +
@@ -29,13 +32,20 @@ export async function api<T>(path: string, opts: { method?: string; body?: unkno
   const headers: Record<string, string> = {};
   if (opts.body !== undefined) headers['content-type'] = 'application/json';
   if (method !== 'GET') headers['x-csrf-token'] = csrfToken;
-  const res = await fetch(`${path}${qs}`, {
-    method,
-    headers,
-    credentials: 'same-origin',
-    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-  });
-  const data = res.headers.get('content-type')?.includes('json') ? await res.json() : null;
+  let res: Response;
+  try {
+    res = await fetch(`${path}${qs}`, {
+      method,
+      headers,
+      credentials: 'same-origin',
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    });
+  } catch {
+    throw new ApiError(0, 'network', 'Serveur injoignable. Vérifiez votre connexion.');
+  }
+  const data = res.headers.get('content-type')?.includes('json') ? await res.json().catch(() => null) : null;
+  if (res.status === 502 || res.status === 503 || res.status === 504)
+    throw new ApiError(res.status, 'unavailable', 'Serveur momentanément indisponible.');
   if (!res.ok) {
     throw new ApiError(res.status, data?.error ?? 'error', data?.message ?? `Erreur ${res.status}`);
   }

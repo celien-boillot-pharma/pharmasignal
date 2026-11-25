@@ -12,3 +12,5 @@ export function createDb(url = process.env.DATABASE_URL): { db: Db; pool: pg.Poo
   return { db: drizzle(pool, { schema, casing: 'snake_case' }), pool };
 }
 export * from './scoring-service.js';
+export * from './dsl-compiler.js';
+export * from './lists-service.js';

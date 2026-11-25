@@ -6,6 +6,7 @@ import { hash } from '@node-rs/argon2';
 import { sql } from 'drizzle-orm';
 import {
   DEFAULT_SCORING_CONFIG,
+  PLAYBOOKS,
   computeScore,
   type OrganizationInput,
   type ScoringConfig,
@@ -16,6 +17,10 @@ import {
   connectors,
   contacts,
   createDb,
+  identityMatches,
+  lists,
+  refreshList,
+  suppressionRules,
   organizations,
   scoreHistory,
   scores,
@@ -171,7 +176,7 @@ async function main(): Promise<void> {
   const dayMs = 86_400_000;
 
   await db.execute(sql`truncate table score_history, scores, signals, suppression_entries, suppression_rules,
-    suppression_lists, contacts, field_provenance, list_memberships, push_items, push_batches, lists, organizations,
+    suppression_lists, contacts, field_provenance, list_memberships, identity_matches, push_items, push_batches, lists, organizations,
     scoring_configs, sessions, audit_log, connectors, sync_runs, users restart identity cascade`);
 
   // Admin user — random password printed once.
@@ -356,6 +361,41 @@ async function main(): Promise<void> {
     }
   }
   for (let i = 0; i < hist.length; i += 2000) await db.insert(scoreHistory).values(hist.slice(i, i + 2000));
+
+  // Identity review queue: fictitious external records with low-confidence candidates.
+  const sources = ['hubspot', 'airtable', 'lemlist', 'bodacc', 'presse'] as const;
+  const methods = [['fuzzy', 0.62], ['fuzzy', 0.71], ['phone', 0.78], ['domain', 0.74], ['siren_cp', 0.79], ['fuzzy', 0.55]] as const;
+  const matchRows = Array.from({ length: 28 }, () => {
+    const o = pick(orgs);
+    const [method, base] = pick(methods);
+    const typo = o.name.replace('Pharmacie', pick(['Pharm.', 'PHARMACIE', 'Pharmacie', 'Ph.'])).replace('de la', pick(['de la', 'dela', 'de']));
+    return {
+      source: pick(sources),
+      externalId: `ext_${Math.floor(rand() * 1e8)}`,
+      externalLabel: typo,
+      externalData: { address: `${int(1, 120)} ${pick(['rue', 'av.', 'bd'])} ${pick(NAME_PARTS)}`, postalCode: o.postalCode, city: o.city, phone: chance(0.5) ? o.phone : null, email: chance(0.4) ? `contact@pharmacie-${o.id.slice(0, 6)}.test` : null },
+      candidateOrgId: o.id,
+      method,
+      confidence: Math.round((base + (rand() - 0.5) * 0.08) * 100) / 100,
+    };
+  });
+  await db.insert(identityMatches).values(matchRows);
+
+  // Example lists from playbooks + one (disabled) suppression rule.
+  for (const key of ['new_owners', 'fiscal_year_end', 'openings', 'site_visitors']) {
+    const p = PLAYBOOKS.find((x) => x.key === key)!;
+    const [list] = await db.insert(lists).values({ name: p.name, description: p.description, definition: p.definition, refresh: 'every_run', ownerId: admin?.id }).returning();
+    await refreshList(db, list!.id);
+  }
+  await db.insert(suppressionRules).values({
+    name: 'Procédure collective → exclusion',
+    source: 'internal',
+    condition: { kind: 'group', id: 'r0', op: 'and', children: [{ kind: 'rule', id: 'r1', field: 'signal', operator: 'within_days', value: { type: 'receivership', days: 365 } }] },
+    action: 'add',
+    targetListKey: 'procedure_collective',
+    enabled: false,
+    createdBy: admin?.id,
+  });
 
   await db.insert(auditLog).values({ actorId: admin?.id, action: 'seed', entity: 'database', after: { organizations: N } });
   const counts = scoreRows.reduce<Record<string, number>>((acc, s) => ({ ...acc, [s.temperature]: (acc[s.temperature] ?? 0) + 1 }), {});

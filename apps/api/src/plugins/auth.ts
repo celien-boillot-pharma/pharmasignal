@@ -30,6 +30,7 @@ declare module 'fastify' {
   }
   interface FastifyInstance {
     db: Db;
+    loginRateMax: number;
     audit: (req: FastifyRequest, action: string, entity: string, entityId?: string | null, before?: unknown, after?: unknown) => Promise<void>;
     createSession: (reply: FastifyReply, userId: string, userAgent?: string) => Promise<{ csrfToken: string }>;
   }

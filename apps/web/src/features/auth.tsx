@@ -28,7 +28,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
       }
     },
     staleTime: Infinity,
-    retry: false,
+    // A restarting / unreachable API must not look like a logout: retry with backoff, only 401 means "not signed in".
+    retry: (n, e) => !(e instanceof ApiError && e.status === 401) && n < 8,
+    retryDelay: (n) => Math.min(1000 * 2 ** n, 8000),
   });
 
   const logout = async () => {
@@ -38,7 +40,20 @@ export function AuthGate({ children }: { children: ReactNode }) {
     qc.setQueryData(['me'], null);
   };
 
-  if (me.isLoading) return <div className="grid h-full place-items-center text-muted">Chargement…</div>;
+  if (me.isLoading || (me.isError && me.isFetching)) {
+    return <div className="grid h-full place-items-center text-muted">{me.failureCount > 0 ? 'Connexion au serveur…' : 'Chargement…'}</div>;
+  }
+  if (me.isError) {
+    return (
+      <div className="grid h-full place-items-center px-4 text-center">
+        <div>
+          <p className="font-medium">Serveur indisponible</p>
+          <p className="mt-1 text-[13px] text-muted">L’API ne répond pas. Vérifiez qu’elle est démarrée (pnpm dev:api).</p>
+          <Button className="mt-4" onClick={() => me.refetch()}>Réessayer</Button>
+        </div>
+      </div>
+    );
+  }
   if (!me.data) return <LoginPage />;
   const m = me.data;
   return <AuthCtx.Provider value={{ me: m, logout, can: (...roles) => roles.includes(m.role) }}>{children}</AuthCtx.Provider>;

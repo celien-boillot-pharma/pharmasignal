@@ -33,7 +33,7 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
   app.post(
     '/api/auth/login',
     {
-      config: { auth: 'public', rateLimit: { max: 10, timeWindow: '1 minute' } },
+      config: { auth: 'public', rateLimit: { max: app.loginRateMax, timeWindow: '1 minute' } },
       schema: {
         body: z.object({ email: z.string().email().max(200), password: z.string().min(1).max(200) }),
         response: { 200: meSchema, 401: errorSchema, 429: errorSchema },

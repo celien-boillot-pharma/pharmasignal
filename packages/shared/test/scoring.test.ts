@@ -229,3 +229,41 @@ describe('caps, occurrences, edge cases', () => {
     expect(scoringConfigSchema.safeParse(bad).success).toBe(false);
   });
 });
+
+import { buildVariables, validateVariables } from '../src/personalization.js';
+
+describe('personalization (deterministic templates)', () => {
+  const input = {
+    contact: { firstName: 'Claire', lastName: 'Robert', email: 'c@x.test', emailStatus: 'valid', phone: null, linkedinUrl: null },
+    organization: { name: 'Pharmacie du Soleil', city: 'Lyon', department: '69', groupement: null, fiscalYearEnd: '12-31' },
+    score: { total: 80, temperature: 'hot' },
+    topSignal: { key: 'ownership_change_rpps', label: 'Nouveau titulaire (RPPS)', occurredAt: '2026-11-10T00:00:00Z', excerpt: 'Nouveau titulaire rattaché' },
+  };
+  it('builds every lemlist variable from facts only', () => {
+    const v = buildVariables(input);
+    expect(v.icebreaker).toContain('Pharmacie du Soleil');
+    expect(v.signalDate).toBe('10 novembre');
+    expect(validateVariables(v, input.topSignal.excerpt).filter((i) => i.severity === 'error')).toEqual([]);
+  });
+  it('flags empty, placeholder, forbidden and unverifiable content', () => {
+    const issues = validateVariables({ firstName: '', companyName: 'X', email: 'a', icebreaker: 'Bonjour {{name}}', accroche: 'Offre gratuite : 3 000 € économisés' }, '');
+    const msgs = issues.map((i) => i.message).join(' | ');
+    expect(msgs).toContain('Variable vide');
+    expect(msgs).toContain('Placeholder');
+    expect(msgs).toContain('gratuit');
+    expect(msgs).toContain('Chiffre non vérifiable');
+  });
+});
+
+describe('personalization — fiscal window evidence', () => {
+  it('does not flag the known closing date as an invented number', () => {
+    const v = buildVariables({
+      contact: { firstName: 'A', lastName: 'B', email: 'a@x.test', emailStatus: 'valid', phone: null, linkedinUrl: null },
+      organization: { name: 'Pharmacie X', city: 'Nice', department: '06', groupement: null, fiscalYearEnd: '12-31' },
+      score: { total: 50, temperature: 'warm' },
+      topSignal: { key: 'fiscal_year_end_window', label: 'Clôture', occurredAt: null, excerpt: null },
+    });
+    expect(v.signalEvidence).toBe('Clôture d’exercice le 31/12');
+    expect(validateVariables(v, v.signalEvidence)).toEqual([]);
+  });
+});

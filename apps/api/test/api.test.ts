@@ -52,7 +52,7 @@ describe.skipIf(!hasDb)('API (integration, local dev DB)', () => {
 
   beforeAll(async () => {
     ({ db, pool } = createDb(env.DATABASE_URL));
-    app = await buildApp(env, db, { logger: false });
+    app = await buildApp(env, db, { logger: false, loginRateMax: 1000 });
     const r = await login(process.env.SEED_ADMIN_EMAIL ?? 'admin@pharmagreen.local', process.env.SEED_ADMIN_PASSWORD ?? '');
     expect(r.res.statusCode).toBe(200);
     admin = r;
@@ -188,5 +188,71 @@ describe.skipIf(!hasDb)('API (integration, local dev DB)', () => {
     expect(res.statusCode).toBe(200);
     expect(res.json().scored).toBeGreaterThan(0);
     expect(res.json().transitions).toBeTypeOf('object');
+  });
+
+  it('previews and creates a dynamic list, then runs the full push lifecycle in dry-run', async () => {
+    const h = { cookie: admin.cookie, origin, 'x-csrf-token': admin.csrf };
+    const definition = {
+      condition: { kind: 'group', id: 'g', op: 'and', children: [{ kind: 'rule', id: 'r', field: 'temperature', operator: 'in', value: ['hot', 'warm'] }] },
+      excludeSuppressed: true, requireContact: true, sort: 'total', limit: 20,
+    };
+    const preview = await app.inject({ method: 'POST', url: '/api/lists/preview', headers: h, payload: { definition } });
+    expect(preview.statusCode).toBe(200);
+    expect(preview.json().count).toBeGreaterThan(0);
+
+    const bad = await app.inject({ method: 'POST', url: '/api/lists/preview', headers: h, payload: { definition: { ...definition, condition: { kind: 'rule', id: 'x', field: 'password_hash', operator: 'eq', value: 'x' } } } });
+    expect(bad.statusCode).toBe(400);
+
+    const created = await app.inject({ method: 'POST', url: '/api/lists', headers: h, payload: { name: `Test ${RUN}`, definition } });
+    expect(created.statusCode).toBe(200);
+    const listId = created.json().id as string;
+    expect(created.json().stats.total).toBeGreaterThan(0);
+    // Regression: member count subquery must be correlated to the right list.
+    const all = (await app.inject({ method: 'GET', url: '/api/lists', headers: h })).json() as Array<{ id: string; members: number }>;
+    expect(all.find((l) => l.id === listId)?.members).toBe(created.json().stats.total);
+
+    const batch = await app.inject({ method: 'POST', url: '/api/push-batches', headers: h, payload: { listId, lemlistCampaignId: 'cam_mock_generic' } });
+    expect(batch.statusCode).toBe(200);
+    const batchId = batch.json().id as string;
+
+    // Guard rail: cannot push before human approval.
+    expect((await app.inject({ method: 'POST', url: `/api/push-batches/${batchId}/push`, headers: h })).statusCode).toBe(409);
+
+    const detail = (await app.inject({ method: 'GET', url: `/api/push-batches/${batchId}`, headers: h })).json();
+    const item = detail.items.find((i: { excluded: boolean }) => !i.excluded);
+    const edit = await app.inject({ method: 'PATCH', url: `/api/push-items/${item.id}`, headers: h, payload: { variables: { icebreaker: 'Bonjour, une question rapide.' } } });
+    expect(edit.statusCode).toBe(200);
+
+    expect((await app.inject({ method: 'POST', url: `/api/push-batches/${batchId}/approve`, headers: h })).statusCode).toBe(200);
+    // Locked after approval.
+    expect((await app.inject({ method: 'PATCH', url: `/api/push-items/${item.id}`, headers: h, payload: { excluded: true } })).statusCode).toBe(409);
+
+    const pushed = await app.inject({ method: 'POST', url: `/api/push-batches/${batchId}/push`, headers: h });
+    expect(pushed.statusCode).toBe(200);
+    expect(pushed.json().dryRun).toBe(true);
+    expect(pushed.json().pushed).toBeGreaterThan(0);
+
+    await app.inject({ method: 'DELETE', url: `/api/lists/${listId}`, headers: h });
+  });
+
+  it('forbids CSV export to readers and neutralizes formulas', async () => {
+    const email = `exp-${RUN}@example.test`;
+    await app.inject({ method: 'POST', url: '/api/admin/users', headers: { cookie: admin.cookie, origin, 'x-csrf-token': admin.csrf }, payload: { email, name: 'Exp', role: 'reader', password: 'Lecture-654321' } });
+    const reader = await login(email, 'Lecture-654321');
+    expect((await app.inject({ method: 'GET', url: '/api/organizations/export.csv', headers: { cookie: reader.cookie } })).statusCode).toBe(403);
+    const csv = await app.inject({ method: 'GET', url: '/api/organizations/export.csv?temperature=hot', headers: { cookie: admin.cookie } });
+    expect(csv.statusCode).toBe(200);
+    expect(csv.headers['content-type']).toContain('text/csv');
+    expect(csv.body.split('\n').length).toBeGreaterThan(2);
+  });
+
+  it('previews a suppression rule without writing', async () => {
+    const h = { cookie: admin.cookie, origin, 'x-csrf-token': admin.csrf };
+    const res = await app.inject({
+      method: 'POST', url: '/api/suppression/rules/preview', headers: h,
+      payload: { targetListKey: 'manuel', condition: { kind: 'group', id: 'g', op: 'and', children: [{ kind: 'rule', id: 'r', field: 'intent', operator: 'gte', value: 50 }] } },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().count).toBeGreaterThanOrEqual(0);
   });
 });

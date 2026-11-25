@@ -1,8 +1,9 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { flexRender, getCoreRowModel, useReactTable, type ColumnDef, type RowSelectionState } from '@tanstack/react-table';
+import { flexRender, getCoreRowModel, useReactTable, type ColumnDef, type RowSelectionState, type VisibilityState } from '@tanstack/react-table';
+import { Menu, MenuCheckbox, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '@/components/primitives';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { ArrowDown, ArrowUp, Ban, Building2, Zap } from 'lucide-react';
+import { ArrowDown, ArrowUp, Ban, Bookmark, Building2, Columns3, Download, Trash2, Zap } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { z } from 'zod';
 import { Badge, Button, Card, Dialog, EMAIL_STATUS, EmptyState, ErrorState, Input, Label, Meter, PageHeader, Pagination, Select, Skeleton, TemperatureBadge, Tooltip, useToast } from '@/components/ui';
@@ -16,6 +17,8 @@ export const orgSearchSchema = z.object({
   temperature: z.enum(['hot', 'warm', 'cold']).optional().catch(undefined),
   department: z.string().optional().catch(undefined),
   suppression: z.enum(['any', 'none', 'only']).optional().catch(undefined),
+  customer: z.enum(['prospect', 'client', 'ex_client']).optional().catch(undefined),
+  hardTrigger: z.boolean().optional().catch(undefined),
   sort: z.enum(['total', 'fit', 'intent', 'name', 'city', 'department', 'signal_at']).optional().catch(undefined),
   order: z.enum(['asc', 'desc']).optional().catch(undefined),
   page: z.number().int().min(1).optional().catch(undefined),
@@ -43,6 +46,18 @@ export function OrganizationsPage({ search }: { search: OrgSearch }) {
   const [qInput, setQInput] = useState(search.q ?? '');
   const [selection, setSelection] = useState<RowSelectionState>({});
   const [blacklistOpen, setBlacklistOpen] = useState(false);
+  const [visibility, setVisibility] = useState<VisibilityState>(() => readJson('pg-org-columns', {}));
+  const [views, setViews] = useState<SavedView[]>(() => readJson('pg-org-views', []));
+  const [saveViewOpen, setSaveViewOpen] = useState(false);
+  const [viewName, setViewName] = useState('');
+  const updateVisibility = (v: VisibilityState) => {
+    setVisibility(v);
+    writeJson('pg-org-columns', v);
+  };
+  const saveViews = (v: SavedView[]) => {
+    setViews(v);
+    writeJson('pg-org-views', v);
+  };
   const page = search.page ?? 1;
   const sort = search.sort ?? 'total';
   const order = search.order ?? 'desc';
@@ -63,7 +78,7 @@ export function OrganizationsPage({ search }: { search: OrgSearch }) {
     queryKey: ['organizations', { ...search, page, sort, order }],
     queryFn: () =>
       api<Page<OrgRow>>('/api/organizations', {
-        query: { q: search.q, temperature: search.temperature, department: search.department, suppression: search.suppression, sort, order, page, pageSize },
+        query: { q: search.q, temperature: search.temperature, department: search.department, suppression: search.suppression, customer: search.customer, hardTrigger: search.hardTrigger, sort, order, page, pageSize },
       }),
     placeholderData: keepPreviousData,
   });
@@ -178,8 +193,9 @@ export function OrganizationsPage({ search }: { search: OrgSearch }) {
     data: query.data?.rows ?? [],
     columns,
     getRowId: (r) => r.id,
-    state: { rowSelection: selection },
+    state: { rowSelection: selection, columnVisibility: visibility },
     onRowSelectionChange: setSelection,
+    onColumnVisibilityChange: (u) => updateVisibility(typeof u === 'function' ? u(visibility) : u),
     getCoreRowModel: getCoreRowModel(),
     manualSorting: true,
     manualPagination: true,
@@ -221,11 +237,57 @@ export function OrganizationsPage({ search }: { search: OrgSearch }) {
             <option value="none">Contactables (hors blacklist)</option>
             <option value="only">Blacklistées uniquement</option>
           </Select>
-          {(search.q || search.temperature || search.department || search.suppression) && (
+          <Select value={search.customer ?? ''} onChange={(e) => setSearch({ customer: (e.target.value || undefined) as OrgSearch['customer'] })} aria-label="Statut client">
+            <option value="">Tous statuts</option>
+            <option value="prospect">Prospects</option>
+            <option value="client">Clients</option>
+            <option value="ex_client">Ex-clients</option>
+          </Select>
+          <button
+            onClick={() => setSearch({ hardTrigger: search.hardTrigger ? undefined : true })}
+            aria-pressed={!!search.hardTrigger}
+            className={cn('flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[13px]', search.hardTrigger ? 'border-hot bg-hot-soft text-hot' : 'border-border text-muted hover:text-text')}
+          >
+            <Zap size={13} /> Déclencheur actif
+          </button>
+          {(search.q || search.temperature || search.department || search.suppression || search.customer || search.hardTrigger) && (
             <Button variant="ghost" size="sm" onClick={() => { setQInput(''); navigate({ to: '/officines', search: {} }); }}>
               Réinitialiser
             </Button>
           )}
+          <div className="ml-auto flex items-center gap-1">
+            <Menu>
+              <MenuTrigger asChild>
+                <Button size="sm" variant="ghost"><Bookmark size={13} /> Vues</Button>
+              </MenuTrigger>
+              <MenuContent className="w-64">
+                <MenuLabel>Vues enregistrées</MenuLabel>
+                {views.length === 0 && <p className="px-2 py-1.5 text-xs text-muted">Aucune vue. Enregistrez les filtres actuels.</p>}
+                {views.map((v) => (
+                  <div key={v.name} className="flex items-center">
+                    <div className="flex-1"><MenuItem onSelect={() => { setQInput(v.search.q ?? ''); navigate({ to: '/officines', search: v.search }); }}>{v.name}</MenuItem></div>
+                    <button onClick={() => saveViews(views.filter((x) => x.name !== v.name))} className="mr-1 grid size-6 place-items-center rounded text-muted hover:text-danger" aria-label={`Supprimer la vue ${v.name}`}><Trash2 size={12} /></button>
+                  </div>
+                ))}
+                <MenuSeparator />
+                <MenuItem onSelect={() => setSaveViewOpen(true)}><Bookmark size={13} /> Enregistrer la vue actuelle…</MenuItem>
+              </MenuContent>
+            </Menu>
+            <Menu>
+              <MenuTrigger asChild>
+                <Button size="sm" variant="ghost"><Columns3 size={13} /> Colonnes</Button>
+              </MenuTrigger>
+              <MenuContent>
+                <MenuLabel>Colonnes affichées</MenuLabel>
+                {table.getAllLeafColumns().filter((c) => !['select', 'name'].includes(c.id)).map((c) => (
+                  <MenuCheckbox key={c.id} checked={c.getIsVisible()} onChange={(v) => c.toggleVisibility(v)}>{COLUMN_LABELS[c.id] ?? c.id}</MenuCheckbox>
+                ))}
+              </MenuContent>
+            </Menu>
+            {can('admin', 'growth') && (
+              <Button size="sm" variant="ghost" onClick={() => exportCsv(search, sort, order)}><Download size={13} /> Export CSV</Button>
+            )}
+          </div>
         </div>
 
         {query.error ? (
@@ -278,8 +340,59 @@ export function OrganizationsPage({ search }: { search: OrgSearch }) {
       </Card>
 
       <BulkBlacklistDialog open={blacklistOpen} onOpenChange={setBlacklistOpen} ids={selectedIds} onDone={() => setSelection({})} />
+      <Dialog
+        open={saveViewOpen}
+        onOpenChange={setSaveViewOpen}
+        title="Enregistrer la vue"
+        description="Les filtres et le tri actuels seront mémorisés dans ce navigateur."
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setSaveViewOpen(false)}>Annuler</Button>
+            <Button variant="primary" disabled={!viewName.trim()} onClick={() => { saveViews([...views.filter((v) => v.name !== viewName.trim()), { name: viewName.trim(), search: { ...search, page: undefined } }]); setViewName(''); setSaveViewOpen(false); }}>Enregistrer</Button>
+          </>
+        }
+      >
+        <Label>Nom de la vue</Label>
+        <Input value={viewName} onChange={(e) => setViewName(e.target.value)} placeholder="Ex. Chaudes Rhône hors clients" autoFocus />
+      </Dialog>
     </>
   );
+}
+
+interface SavedView {
+  name: string;
+  search: OrgSearch;
+}
+const COLUMN_LABELS: Record<string, string> = {
+  temperature: 'Score',
+  fit: 'Fit',
+  intent: 'Intent',
+  signal: 'Signal principal',
+  city: 'Ville',
+  titulaire: 'Titulaire',
+  suppressions: 'Blacklists',
+};
+function readJson<T>(key: string, fallback: T): T {
+  try {
+    const v = localStorage.getItem(key);
+    return v ? (JSON.parse(v) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+function writeJson(key: string, v: unknown): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(v));
+  } catch {
+    /* storage unavailable */
+  }
+}
+function exportCsv(search: OrgSearch, sort: string, order: string): void {
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries({ ...search, sort, order, page: undefined })) if (v !== undefined && v !== '') params.set(k, String(v));
+  const a = document.createElement('a');
+  a.href = `/api/organizations/export.csv?${params.toString()}`;
+  a.click();
 }
 
 export function BulkBlacklistDialog({ open, onOpenChange, ids, onDone }: { open: boolean; onOpenChange: (o: boolean) => void; ids: string[]; onDone?: () => void }) {

@@ -1,7 +1,7 @@
 import { and, desc, eq, gte, isNull, sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import { contacts, getActiveConfig, organizations, scores, signals } from '@pg/db';
+import { contacts, getActiveConfig, organizations, pushBatches, scores, signals } from '@pg/db';
 import { ALL } from './roles.js';
 
 const DAY = 86_400_000;
@@ -12,7 +12,7 @@ export const insightRoutes: FastifyPluginAsyncZod = async (app) => {
     const labels = new Map(config.signalTypes.map((t) => [t.key, t.label]));
     const now = Date.now();
 
-    const [temps, newSignals, coverage, matrix, feed, byType] = await Promise.all([
+    const [temps, newSignals, coverage, matrix, feed, byType, pending] = await Promise.all([
       app.db
         .select({ temperature: scores.temperature, n: sql<number>`count(*)::int` })
         .from(scores)
@@ -59,13 +59,14 @@ export const insightRoutes: FastifyPluginAsyncZod = async (app) => {
         .where(gte(signals.occurredAt, new Date(now - 30 * DAY)))
         .groupBy(signals.signalTypeKey)
         .orderBy(desc(sql`count(*)`)),
+      app.db.select({ n: sql<number>`count(*)::int` }).from(pushBatches).where(eq(pushBatches.status, 'pending_review')),
     ]);
 
     return {
       temperatures: Object.fromEntries(temps.map((t) => [t.temperature, t.n])) as Record<'hot' | 'warm' | 'cold', number>,
       newSignals: newSignals[0] ?? { d1: 0, d7: 0 },
       coverage: coverage[0] ?? { orgs: 0, withTitulaire: 0, withValidEmail: 0, withLinkedin: 0 },
-      pendingPushes: 0,
+      pendingPushes: pending[0]?.n ?? 0,
       matrix,
       feed: feed.map((f) => ({ ...f, label: labels.get(f.typeKey) ?? f.typeKey })),
       signalsByType: byType.map((b) => ({ ...b, label: labels.get(b.typeKey) ?? b.typeKey })),

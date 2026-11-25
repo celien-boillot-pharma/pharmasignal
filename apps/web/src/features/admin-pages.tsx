@@ -5,6 +5,7 @@ import { ROLE_LABELS, ROLES } from '@pg/shared';
 import { Badge, Button, Card, Dialog, EmptyState, ErrorState, Input, Label, PageHeader, Pagination, Select, Skeleton, useToast } from '@/components/ui';
 import { useAuth } from '@/features/auth';
 import { OrgLink } from '@/features/organizations';
+import { RulesSection } from '@/features/rules';
 import { api } from '@/lib/api';
 import type { Connector, Page, Role, SuppressionEntry, SuppressionList, UserRow } from '@/lib/types';
 import { cn, fmtDate, fmtDateTime } from '@/lib/utils';
@@ -56,11 +57,7 @@ export function SuppressionPage() {
             ))
           : Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-[74px]" />)}
       </div>
-      <Card title="Constructeur de règles automatiques" className="mb-4">
-        <p className="px-4 py-3 text-[13px] text-muted">
-          Les règles « Si… alors… » (HubSpot, Airtable, lemlist, Brevo, Calendly) arrivent en phase 5, avec un aperçu du nombre d’officines touchées avant activation.
-        </p>
-      </Card>
+      {lists.data && <RulesSection lists={lists.data} />}
       <Card>
         <div className="flex flex-wrap gap-2 border-b border-border p-3">
           <Input className="w-64" placeholder="Officine, ville, email…" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
@@ -257,6 +254,7 @@ export function AdminPage() {
           <Skeleton className="m-3 h-24" />
         )}
       </Card>
+      <SettingsCard />
       <Card title="Journal d’audit (immuable)">
         <table className="w-full text-[13px]">
           <tbody className="divide-y divide-border">
@@ -314,3 +312,35 @@ export function ForbiddenPage() {
   return <Card><EmptyState title="Accès réservé aux administrateurs" /></Card>;
 }
 export type { Page };
+
+function SettingsCard() {
+  const q = useQuery({ queryKey: ['settings'], queryFn: () => api<Record<string, string | number | boolean>>('/api/settings') });
+  const rows: Array<[string, string, ReactNode]> = q.data
+    ? [
+        ['Environnement', 'NODE_ENV', <Badge key="env">{String(q.data.environment)}</Badge>],
+        ['Push lemlist', 'LEMLIST_DRY_RUN', q.data.lemlistDryRun ? <Badge key="l" tone="cold">simulation (dry-run)</Badge> : <Badge key="l" tone="hot">réel</Badge>],
+        ['Écriture HubSpot', 'HUBSPOT_WRITE_DRY_RUN', q.data.hubspotWriteDryRun ? <Badge key="h" tone="cold">désactivée</Badge> : <Badge key="h" tone="hot">active</Badge>],
+        ['Plafond d’envoi', 'par campagne et par jour', <span key="c" className="tabular">{String(q.data.dailyCapPerCampaign)}</span>],
+        ['Session', 'inactivité / absolue', `${q.data.sessionIdleHours} h / ${q.data.sessionAbsoluteDays} j`],
+        ['Verrouillage', 'après échecs de connexion', String(q.data.lockoutAfterFailures)],
+        ['Seuil de revue d’identité', 'confiance minimale', `${Math.round(Number(q.data.identityReviewThreshold) * 100)} %`],
+        ['Conservation', 'prospects non convertis', `${q.data.retentionYears} ans`],
+      ]
+    : [];
+  return (
+    <Card title="Paramètres et garde-fous" className="mb-4" action={<span className="text-xs text-muted">modifiables par l’admin dans le fichier .env</span>}>
+      {!q.data ? (
+        <Skeleton className="m-3 h-24" />
+      ) : (
+        <dl className="grid gap-x-6 gap-y-3 p-4 text-[13px] md:grid-cols-2">
+          {rows.map(([label, hint, value]) => (
+            <div key={label} className="flex items-center justify-between gap-3">
+              <dt>{label}<span className="block text-[11px] text-muted">{hint}</span></dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </Card>
+  );
+}

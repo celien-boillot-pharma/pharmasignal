@@ -13,8 +13,11 @@ import { authRoutes } from './routes/auth.js';
 import { insightRoutes } from './routes/insights.js';
 import { organizationRoutes } from './routes/organizations.js';
 import { scoringRoutes } from './routes/scoring.js';
+import { listRoutes } from './routes/lists.js';
+import { pushRoutes } from './routes/pushes.js';
+import { extraRoutes } from './routes/extras.js';
 
-export async function buildApp(env: Env, db: Db, opts: { logger?: boolean } = {}): Promise<FastifyInstance> {
+export async function buildApp(env: Env, db: Db, opts: { logger?: boolean; loginRateMax?: number } = {}): Promise<FastifyInstance> {
   const app = Fastify({
     logger:
       opts.logger === false
@@ -31,6 +34,7 @@ export async function buildApp(env: Env, db: Db, opts: { logger?: boolean } = {}
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   app.decorate('db', db);
+  app.decorate('loginRateMax', opts.loginRateMax ?? 10);
 
   await app.register(helmet, {
     contentSecurityPolicy: { directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } },
@@ -61,6 +65,9 @@ export async function buildApp(env: Env, db: Db, opts: { logger?: boolean } = {}
   await app.register(insightRoutes);
   await app.register(scoringRoutes);
   await app.register(adminRoutes, { env });
+  await app.register(listRoutes);
+  await app.register(pushRoutes, { env });
+  await app.register(extraRoutes, { env });
 
   return app;
 }

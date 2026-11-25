@@ -467,3 +467,25 @@ export const llmCalls = pgTable('llm_calls', {
   status: text('status').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+// ─── Identity review (ADR 0002) ────────────────────────────────────────────────
+
+export const identityMatches = pgTable(
+  'identity_matches',
+  {
+    id: id(),
+    source: text('source').notNull(),
+    externalId: text('external_id'),
+    externalLabel: text('external_label').notNull(),
+    externalData: jsonb('external_data').$type<Record<string, string | null>>().notNull().default({}),
+    candidateOrgId: uuid('candidate_org_id').references(() => organizations.id),
+    method: text('method', { enum: ['finess', 'siret', 'siren_cp', 'phone', 'domain', 'fuzzy'] }).notNull(),
+    confidence: doublePrecision('confidence').notNull(),
+    status: text('status', { enum: ['pending', 'accepted', 'rejected', 'new_org'] }).notNull().default('pending'),
+    decidedBy: uuid('decided_by').references(() => users.id),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+    note: text('note'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('identity_matches_status_idx').on(t.status, t.confidence)],
+);

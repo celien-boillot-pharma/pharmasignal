@@ -1,8 +1,8 @@
 import { and, asc, desc, eq, gte, ilike, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import { contacts, getActiveConfig, organizations, scoreHistory, scores, signals, suppressionEntries } from '@pg/db';
-import { ALL } from './roles.js';
+import { activeSuppression, contacts, getActiveConfig, organizations, scoreHistory, scores, signals, suppressionEntries } from '@pg/db';
+import { ALL, EDITORS } from './roles.js';
 
 /** Whitelisted sort columns (never interpolate user input into SQL). */
 const SORTS = {
@@ -15,94 +15,116 @@ const SORTS = {
   signal_at: scores.topSignalAt,
 } as const;
 
-const activeSuppression = sql`(${suppressionEntries.removedAt} is null and (${suppressionEntries.expiresAt} is null or ${suppressionEntries.expiresAt} > now()))`;
 
 export const organizationRoutes: FastifyPluginAsyncZod = async (app) => {
-  app.get(
-    '/api/organizations',
-    {
-      config: { auth: ALL },
-      schema: {
-        querystring: z.object({
-          q: z.string().max(100).optional(),
-          temperature: z.enum(['hot', 'warm', 'cold']).optional(),
-          department: z.string().regex(/^[0-9AB]{2,3}$/).optional(),
-          suppression: z.enum(['any', 'none', 'only']).default('any'),
-          signal: z.string().regex(/^[a-z0-9_]+$/).optional(),
-          sort: z.enum(Object.keys(SORTS) as [keyof typeof SORTS, ...Array<keyof typeof SORTS>]).default('total'),
-          order: z.enum(['asc', 'desc']).default('desc'),
-          page: z.coerce.number().int().min(1).default(1),
-          pageSize: z.coerce.number().int().min(10).max(200).default(50),
-        }),
-      },
-    },
-    async (req) => {
-      const qs = req.query;
-      const config = await getActiveConfig(app.db);
-      const labels = new Map(config.signalTypes.map((t) => [t.key, t.label]));
-      const suppressedKeys = sql<string[] | null>`(select array_agg(distinct ${suppressionEntries.listKey}) from ${suppressionEntries}
-        where ${suppressionEntries.organizationId} = ${organizations.id} and ${activeSuppression})`;
+  const listQuerySchema = z.object({
+    q: z.string().max(100).optional(),
+    temperature: z.enum(['hot', 'warm', 'cold']).optional(),
+    department: z.string().regex(/^[0-9AB]{2,3}$/).optional(),
+    suppression: z.enum(['any', 'none', 'only']).default('any'),
+    signal: z.string().regex(/^[a-z0-9_]+$/).optional(),
+    customer: z.enum(['prospect', 'client', 'ex_client']).optional(),
+    hardTrigger: z.coerce.boolean().optional(),
+    sort: z.enum(Object.keys(SORTS) as [keyof typeof SORTS, ...Array<keyof typeof SORTS>]).default('total'),
+    order: z.enum(['asc', 'desc']).default('desc'),
+    page: z.coerce.number().int().min(1).default(1),
+    pageSize: z.coerce.number().int().min(10).max(200).default(50),
+  });
 
-      const where: SQL[] = [isNull(organizations.deletedAt)];
-      if (qs.q) {
-        const like = `%${qs.q.replace(/[%_\\]/g, '\\$&')}%`;
-        const cond = or(ilike(organizations.name, like), ilike(organizations.city, like), ilike(organizations.finessEt, like), ilike(organizations.siret, like));
-        if (cond) where.push(cond);
-      }
-      if (qs.temperature) where.push(eq(scores.temperature, qs.temperature));
-      if (qs.department) where.push(eq(organizations.department, qs.department));
-      if (qs.signal) where.push(eq(scores.topSignalKey, qs.signal));
-      if (qs.suppression === 'none') where.push(sql`${suppressedKeys} is null`);
-      if (qs.suppression === 'only') where.push(sql`${suppressedKeys} is not null`);
+  async function queryOrganizations(qs: z.infer<typeof listQuerySchema>, limit: number, offset: number) {
+    const config = await getActiveConfig(app.db);
+    const labels = new Map(config.signalTypes.map((t) => [t.key, t.label]));
+    const suppressedKeys = sql<string[] | null>`(select array_agg(distinct ${suppressionEntries.listKey}) from ${suppressionEntries}
+      where ${suppressionEntries.organizationId} = ${organizations.id} and ${activeSuppression})`;
 
-      const col = SORTS[qs.sort];
-      const orderBy = qs.order === 'asc' ? sql`${col} asc nulls last` : sql`${col} desc nulls last`;
-      const filter = and(...where);
+    const where: SQL[] = [isNull(organizations.deletedAt)];
+    if (qs.q) {
+      const like = `%${qs.q.replace(/[%_\\]/g, '\\$&')}%`;
+      const cond = or(ilike(organizations.name, like), ilike(organizations.city, like), ilike(organizations.finessEt, like), ilike(organizations.siret, like));
+      if (cond) where.push(cond);
+    }
+    if (qs.temperature) where.push(eq(scores.temperature, qs.temperature));
+    if (qs.department) where.push(eq(organizations.department, qs.department));
+    if (qs.signal) where.push(eq(scores.topSignalKey, qs.signal));
+    if (qs.customer) where.push(eq(organizations.customerStatus, qs.customer));
+    if (qs.hardTrigger) where.push(sql`jsonb_array_length(coalesce(${scores.hardTriggers}, '[]'::jsonb)) > 0`);
+    if (qs.suppression === 'none') where.push(sql`${suppressedKeys} is null`);
+    if (qs.suppression === 'only') where.push(sql`${suppressedKeys} is not null`);
 
-      const [rows, [count]] = await Promise.all([
-        app.db
-          .select({
-            id: organizations.id,
-            name: organizations.name,
-            city: organizations.city,
-            department: organizations.department,
-            groupement: organizations.groupement,
-            status: organizations.status,
-            customerStatus: organizations.customerStatus,
-            finessEt: organizations.finessEt,
-            fit: scores.fit,
-            intent: scores.intent,
-            total: scores.total,
-            temperature: scores.temperature,
-            excluded: scores.excluded,
-            hardTriggerCount: sql<number>`coalesce(jsonb_array_length(${scores.hardTriggers}), 0)`,
-            topSignalKey: scores.topSignalKey,
-            topSignalAt: scores.topSignalAt,
-            suppressions: suppressedKeys,
-            titulaire: sql<{ name: string; emailStatus: string } | null>`(select json_build_object('name', ${contacts.firstName} || ' ' || ${contacts.lastName}, 'emailStatus', ${contacts.emailStatus})
-              from ${contacts} where ${contacts.organizationId} = ${organizations.id} and ${contacts.isDecisionMaker} and ${contacts.deletedAt} is null limit 1)`,
-          })
-          .from(organizations)
-          .leftJoin(scores, eq(scores.organizationId, organizations.id))
-          .where(filter)
-          .orderBy(orderBy, asc(organizations.name))
-          .limit(qs.pageSize)
-          .offset((qs.page - 1) * qs.pageSize),
-        app.db
-          .select({ n: sql<number>`count(*)::int` })
-          .from(organizations)
-          .leftJoin(scores, eq(scores.organizationId, organizations.id))
-          .where(filter),
-      ]);
+    const col = SORTS[qs.sort];
+    const orderBy = qs.order === 'asc' ? sql`${col} asc nulls last` : sql`${col} desc nulls last`;
+    const filter = and(...where);
 
-      return {
-        total: count?.n ?? 0,
-        page: qs.page,
-        pageSize: qs.pageSize,
-        rows: rows.map((r) => ({ ...r, topSignalLabel: r.topSignalKey ? (labels.get(r.topSignalKey) ?? r.topSignalKey) : null, suppressions: r.suppressions ?? [] })),
-      };
-    },
-  );
+    const [rows, [count]] = await Promise.all([
+      app.db
+        .select({
+          id: organizations.id,
+          name: organizations.name,
+          city: organizations.city,
+          department: organizations.department,
+          groupement: organizations.groupement,
+          status: organizations.status,
+          customerStatus: organizations.customerStatus,
+          finessEt: organizations.finessEt,
+          siret: organizations.siret,
+          lastRevenue: organizations.lastRevenue,
+          fiscalYearEnd: organizations.fiscalYearEnd,
+          fit: scores.fit,
+          intent: scores.intent,
+          total: scores.total,
+          temperature: scores.temperature,
+          excluded: scores.excluded,
+          hardTriggerCount: sql<number>`coalesce(jsonb_array_length(${scores.hardTriggers}), 0)`,
+          topSignalKey: scores.topSignalKey,
+          topSignalAt: scores.topSignalAt,
+          suppressions: suppressedKeys,
+          titulaire: sql<{ name: string; emailStatus: string; email: string | null } | null>`(select json_build_object('name', ${contacts.firstName} || ' ' || ${contacts.lastName}, 'emailStatus', ${contacts.emailStatus}, 'email', ${contacts.email})
+            from ${contacts} where ${contacts.organizationId} = ${organizations.id} and ${contacts.isDecisionMaker} and ${contacts.deletedAt} is null limit 1)`,
+        })
+        .from(organizations)
+        .leftJoin(scores, eq(scores.organizationId, organizations.id))
+        .where(filter)
+        .orderBy(orderBy, asc(organizations.name))
+        .limit(limit)
+        .offset(offset),
+      app.db
+        .select({ n: sql<number>`count(*)::int` })
+        .from(organizations)
+        .leftJoin(scores, eq(scores.organizationId, organizations.id))
+        .where(filter),
+    ]);
+    return {
+      total: count?.n ?? 0,
+      rows: rows.map((r) => ({ ...r, topSignalLabel: r.topSignalKey ? (labels.get(r.topSignalKey) ?? r.topSignalKey) : null, suppressions: r.suppressions ?? [] })),
+    };
+  }
+
+  app.get('/api/organizations', { config: { auth: ALL }, schema: { querystring: listQuerySchema } }, async (req) => {
+    const qs = req.query;
+    const { total, rows } = await queryOrganizations(qs, qs.pageSize, (qs.page - 1) * qs.pageSize);
+    return { total, page: qs.page, pageSize: qs.pageSize, rows: rows.map(({ titulaire, ...r }) => ({ ...r, titulaire: titulaire ? { name: titulaire.name, emailStatus: titulaire.emailStatus } : null })) };
+  });
+
+  /** CSV export (Admin / Growth only, audited). Readers cannot export (CLAUDE.md §3). */
+  app.get('/api/organizations/export.csv', { config: { auth: EDITORS }, schema: { querystring: listQuerySchema } }, async (req, reply) => {
+    const { rows } = await queryOrganizations(req.query, 25_000, 0);
+    const esc = (v: unknown) => {
+      const s = v === null || v === undefined ? '' : String(v);
+      // Neutralize spreadsheet formula injection.
+      const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+      return /[";\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+    };
+    const header = ['FINESS', 'SIRET', 'Officine', 'Ville', 'Département', 'Groupement', 'Score', 'Température', 'Fit', 'Intent', 'Signal principal', 'Date du signal', 'Titulaire', 'Email', 'Statut email', 'Blacklists'];
+    const lines = rows.map((r) =>
+      [r.finessEt, r.siret, r.name, r.city, r.department, r.groupement, r.total, r.temperature, r.fit, r.intent, r.topSignalLabel, r.topSignalAt?.toISOString().slice(0, 10), r.titulaire?.name, r.titulaire?.email, r.titulaire?.emailStatus, r.suppressions.join(' ')]
+        .map(esc)
+        .join(';'),
+    );
+    await app.audit(req, 'export.organizations', 'organization', null, null, { rows: rows.length, filters: req.query });
+    reply.header('content-type', 'text/csv; charset=utf-8');
+    reply.header('content-disposition', `attachment; filename="officines-${new Date().toISOString().slice(0, 10)}.csv"`);
+    return '\ufeff' + [header.join(';'), ...lines].join('\n');
+  });
 
   app.get(
     '/api/organizations/:id',

@@ -8,6 +8,20 @@
       "when": 1795624104535,
       "tag": "0000_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1795634901405,
+      "tag": "0001_identity_matches",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795634902109,
+      "tag": "0002_sql_functions",
+      "breakpoints": true
     }
   ]
 }

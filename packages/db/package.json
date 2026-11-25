@@ -12,7 +12,7 @@
     "db:migrate": "tsx --env-file=../../.env scripts/migrate.ts",
     "db:seed": "tsx --env-file=../../.env scripts/seed.ts",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "echo 'no db unit tests (covered by api tests)'",
+    "test": "vitest run",
     "build": "tsc -p tsconfig.json"
   },
   "dependencies": {
@@ -27,6 +27,7 @@
     "drizzle-kit": "0.31.11",
     "embedded-postgres": "17.12.0-beta.19",
     "tsx": "4.20.6",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "vitest": "3.2.4"
   }
 }

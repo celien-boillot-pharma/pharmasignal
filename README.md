@@ -2,7 +2,9 @@
 
 Plateforme interne de signaux et de lead scoring des pharmacies d'officine. Constitution du projet : [`CLAUDE.md`](CLAUDE.md). Docs : [`docs/`](docs/).
 
-> **État : phase 1 (socle) + moteur de scoring.** Toutes les données sont **fictives** (600 officines de démo). Aucun connecteur externe n'est branché : rien n'est lu ni écrit dans HubSpot, Airtable, lemlist ou Brevo.
+> **État : socle + moteur de scoring + tout ce qui ne dépend d'aucune connexion externe.** Toutes les données sont **fictives** (600 officines de démo). Aucun connecteur externe n'est branché : rien n'est lu ni écrit dans HubSpot, Airtable, lemlist ou Brevo. Les envois lemlist sont **simulés** (dry-run).
+
+Fonctionnel : tableau de bord, officines (filtres, vues enregistrées, colonnes, export CSV), fiche officine (explication du score), signaux, carte, **listes dynamiques** (constructeur de conditions, 9 playbooks, aperçu en direct), **envois** (préparation, revue contact par contact, validation humaine, push simulé avec contrôle de dernière minute et plafond), **blacklists** et **règles automatiques**, **revue d'identité**, éditeur de scoring versionné avec aperçu d'impact, connecteurs (secrets chiffrés), administration (utilisateurs, audit, garde-fous). Raccourcis : `⌘K`, `/`, `?`, `g` puis une lettre.
 
 ## Démarrage local (moins de 10 minutes, sans Docker ni droits admin)
 

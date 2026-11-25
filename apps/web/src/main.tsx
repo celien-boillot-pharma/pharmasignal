@@ -4,7 +4,13 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AppShell } from '@/components/AppShell';
 import { ToastProvider, TooltipProvider } from '@/components/ui';
-import { AdminPage, ComingSoon, ConnectorsPage, ForbiddenPage, SuppressionPage } from '@/features/admin-pages';
+import { z } from 'zod';
+import { ConfirmProvider } from '@/components/primitives';
+import { AdminPage, ConnectorsPage, ForbiddenPage, SuppressionPage } from '@/features/admin-pages';
+import { IdentityReviewPage } from '@/features/identity';
+import { ListDetailPage, ListsPage } from '@/features/lists';
+import { MapPage } from '@/features/map';
+import { PushesPage, PushReviewPage } from '@/features/pushes';
 import { AuthGate, useAuth } from '@/features/auth';
 import { DashboardPage } from '@/features/dashboard';
 import { OrganizationDetailPage } from '@/features/organization-detail';
@@ -19,7 +25,7 @@ const queryClient = new QueryClient({
     queries: {
       staleTime: 30_000,
       refetchOnWindowFocus: false,
-      retry: (n, e) => !(e instanceof ApiError && e.status < 500) && n < 2,
+      retry: (n, e) => !(e instanceof ApiError && e.status >= 400 && e.status < 500) && n < 2,
     },
   },
 });
@@ -46,6 +52,31 @@ const orgRoute = createRoute({
   },
 });
 
+const listsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/listes',
+  validateSearch: z.object({ new: z.coerce.number().optional().catch(undefined), tab: z.enum(['lists', 'playbooks']).optional().catch(undefined) }),
+  component: function Lists() {
+    return <ListsPage search={listsRoute.useSearch()} />;
+  },
+});
+const listRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/listes/$id',
+  component: function ListDetail() {
+    const { id } = listRoute.useParams();
+    return <ListDetailPage key={id} id={id} />;
+  },
+});
+const pushRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/envois/$id',
+  component: function PushReview() {
+    const { id } = pushRoute.useParams();
+    return <PushReviewPage key={id} id={id} />;
+  },
+});
+
 const routeTree = rootRoute.addChildren([
   route('/', DashboardPage),
   orgsRoute,
@@ -55,14 +86,12 @@ const routeTree = rootRoute.addChildren([
   route('/blacklists', SuppressionPage),
   route('/connecteurs', ConnectorsPage),
   route('/admin', AdminGuard),
-  route('/listes', () => (
-    <ComingSoon title="Listes" phase={6}>Segments dynamiques construits avec le même constructeur de conditions que les blacklists, et 9 playbooks prêts à l’emploi.</ComingSoon>
-  )),
-  route('/envois', () => (
-    <ComingSoon title="Envois" phase={7}>Préparation des envois, revue contact par contact des variables personnalisées, validation humaine puis push lemlist (dry-run par défaut).</ComingSoon>
-  )),
-  route('/carte', () => <ComingSoon title="Carte" phase={2}>Carte MapLibre des officines par département et commune, colorées par température.</ComingSoon>),
-  route('/revue', () => <ComingSoon title="Revue d’identité" phase={2}>Rapprochements à faible confiance et doublons à fusionner.</ComingSoon>),
+  listsRoute,
+  listRoute,
+  route('/envois', PushesPage),
+  pushRoute,
+  route('/carte', MapPage),
+  route('/revue', IdentityReviewPage),
 ]);
 
 const router = createRouter({ routeTree, defaultPreload: 'intent' });
@@ -77,9 +106,11 @@ createRoot(document.getElementById('root')!).render(
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
         <ToastProvider>
-          <AuthGate>
-            <RouterProvider router={router} />
-          </AuthGate>
+          <ConfirmProvider>
+            <AuthGate>
+              <RouterProvider router={router} />
+            </AuthGate>
+          </ConfirmProvider>
         </ToastProvider>
       </TooltipProvider>
     </QueryClientProvider>
