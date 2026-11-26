@@ -5,6 +5,7 @@
 import { hash } from '@node-rs/argon2';
 import { sql } from 'drizzle-orm';
 import {
+  CONNECTOR_CATALOG,
   DEFAULT_SCORING_CONFIG,
   PLAYBOOKS,
   computeScore,
@@ -155,20 +156,18 @@ const SUPPRESSION_LISTS = [
   { key: 'manuel', label: 'Ajout manuel', scope: 'org', defaultTtlDays: null, isPermanent: false, description: 'Raison obligatoire.' },
 ] as const;
 
-const CONNECTORS = [
-  ['finess', 'FINESS (flux JSON quotidien)', '0 5 * * *'],
-  ['recherche_entreprises', 'API Recherche d’entreprises', '0 6 * * *'],
-  ['sirene', 'API SIRENE (INSEE)', '0 6 * * *'],
-  ['rne_inpi', 'RNE / INPI', '0 7 * * *'],
-  ['rpps', 'Annuaire Santé / RPPS', '30 5 * * *'],
-  ['bodacc', 'BODACC', '0 8 * * *'],
-  ['hubspot', 'HubSpot', '0 */4 * * *'],
-  ['airtable', 'Airtable (lecture seule)', '15 */4 * * *'],
-  ['lemlist', 'lemlist', '30 */4 * * *'],
-  ['brevo', 'Brevo', '45 */4 * * *'],
-  ['calendly', 'Calendly', '50 */4 * * *'],
-  ['france_travail', 'France Travail (accès à demander)', null],
-] as const;
+const AIRTABLE_DEFAULT_CONFIG = {
+  // « PROSPECTION – Blacklist officines » (read-only). IDs are not secrets; the token is entered in the UI.
+  baseId: 'app5fH0NwiVEaRran',
+  tableId: 'tbl7DvsOR9NmRh5Nb',
+  finessField: 'FINESS géographique',
+  siretField: 'SIREN',
+  statusField: 'Statut',
+  activeStatuses: ['Exclue', 'À vérifier'],
+  motifField: 'Motif principal',
+  motifs: [],
+  defaultListKey: 'manuel',
+};
 
 async function main(): Promise<void> {
   const { db, pool } = createDb();
@@ -177,7 +176,7 @@ async function main(): Promise<void> {
 
   await db.execute(sql`truncate table score_history, scores, signals, suppression_entries, suppression_rules,
     suppression_lists, contacts, field_provenance, list_memberships, identity_matches, push_items, push_batches, lists, organizations,
-    scoring_configs, sessions, audit_log, connectors, sync_runs, users restart identity cascade`);
+    scoring_configs, sessions, audit_log, connectors, credentials, system_state, sync_runs, users restart identity cascade`);
 
   // Admin user — random password printed once.
   const adminEmail = process.env.SEED_ADMIN_EMAIL ?? 'admin@pharmagreen.local';
@@ -199,7 +198,17 @@ async function main(): Promise<void> {
   await db.insert(scoringConfigs).values({ version: 1, config, active: true, note: 'Configuration initiale (CLAUDE.md §7)', createdBy: admin?.id, activatedAt: now });
 
   await db.insert(suppressionLists).values(SUPPRESSION_LISTS.map((l) => ({ ...l })));
-  await db.insert(connectors).values(CONNECTORS.map(([key, label, cron]) => ({ key, label, scheduleCron: cron, mode: 'mock' as const, enabled: false })));
+  await db.insert(connectors).values(
+    CONNECTOR_CATALOG.map((c) => ({
+      key: c.key,
+      label: c.label,
+      kind: 'builtin' as const,
+      scheduleCron: c.defaultCron,
+      mode: c.availability === 'available' ? ('live' as const) : ('mock' as const),
+      enabled: false,
+      config: c.key === 'airtable' ? AIRTABLE_DEFAULT_CONFIG : {},
+    })),
+  );
 
   // Organizations
   const N = 600;
@@ -233,6 +242,7 @@ async function main(): Promise<void> {
       pharmacistCount: chance(0.85) ? pick([1, 1, 2, 2, 2, 3, 4]) : null,
       customerStatus: chance(0.12) ? ('client' as const) : chance(0.04) ? ('ex_client' as const) : ('prospect' as const),
       dataQualityScore: int(35, 100),
+      isDemo: true,
     };
   });
   const orgs = await db.insert(organizations).values(orgRows).returning();

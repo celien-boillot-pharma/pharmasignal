@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, CircleDashed, KeyRound, Lock, Plug, UserPlus } from 'lucide-react';
+import { Lock, UserPlus } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { ROLE_LABELS, ROLES } from '@pg/shared';
 import { Badge, Button, Card, Dialog, EmptyState, ErrorState, Input, Label, PageHeader, Pagination, Select, Skeleton, useToast } from '@/components/ui';
@@ -7,7 +7,7 @@ import { useAuth } from '@/features/auth';
 import { OrgLink } from '@/features/organizations';
 import { RulesSection } from '@/features/rules';
 import { api } from '@/lib/api';
-import type { Connector, Page, Role, SuppressionEntry, SuppressionList, UserRow } from '@/lib/types';
+import type { Page, Role, SuppressionEntry, SuppressionList, UserRow } from '@/lib/types';
 import { cn, fmtDate, fmtDateTime } from '@/lib/utils';
 
 // ─── Blacklists ────────────────────────────────────────────────────────────────
@@ -117,76 +117,6 @@ export function SuppressionPage() {
       >
         <Label>Justification (obligatoire, tracée)</Label>
         <Input value={reason} onChange={(e) => setReason(e.target.value)} autoFocus />
-      </Dialog>
-    </>
-  );
-}
-
-// ─── Connectors ────────────────────────────────────────────────────────────────
-export function ConnectorsPage() {
-  const { can } = useAuth();
-  const qc = useQueryClient();
-  const toast = useToast();
-  const [editing, setEditing] = useState<Connector | null>(null);
-  const [secret, setSecret] = useState('');
-  const q = useQuery({ queryKey: ['connectors'], queryFn: () => api<Connector[]>('/api/connectors') });
-  const save = useMutation({
-    mutationFn: () => api<{ last4: string }>(`/api/connectors/${editing!.key}/secret`, { method: 'PUT', body: { value: secret } }),
-    onSuccess: (r) => {
-      toast(`Secret enregistré, chiffré (…${r.last4}).`);
-      setEditing(null);
-      setSecret('');
-      qc.invalidateQueries({ queryKey: ['connectors'] });
-    },
-    onError: (e) => toast(e.message, 'error'),
-  });
-  return (
-    <>
-      <PageHeader title="Connecteurs" subtitle="Tous les connecteurs sont en mode simulé (mock) pour l’instant : aucune API externe n’est appelée. Les secrets sont chiffrés (AES-256-GCM) et jamais réaffichés." />
-      <Card>
-        {q.error ? (
-          <ErrorState error={q.error} />
-        ) : !q.data ? (
-          <Skeleton className="m-3 h-60" />
-        ) : (
-          <ul className="divide-y divide-border">
-            {q.data.map((c) => (
-              <li key={c.key} className="flex flex-wrap items-center gap-3 px-4 py-3 text-[13px]">
-                <Plug size={15} className="text-muted" />
-                <div className="min-w-48 flex-1">
-                  <p className="font-medium">{c.label}</p>
-                  <p className="text-[11px] text-muted">{c.scheduleCron ? `cron ${c.scheduleCron} (Europe/Paris)` : 'non planifié'}</p>
-                </div>
-                <Badge tone={c.mode === 'live' ? 'brand' : 'neutral'}>{c.mode === 'live' ? 'réel' : 'simulé'}</Badge>
-                <Badge tone={c.enabled ? 'brand' : 'neutral'}>{c.enabled ? 'actif' : 'inactif'}</Badge>
-                <span className="w-40 text-xs text-muted">{c.lastSuccessAt ? `Dernière synchro ${fmtDateTime(c.lastSuccessAt)}` : 'Jamais synchronisé'}</span>
-                <span className="flex w-36 items-center gap-1 text-xs">
-                  {c.secret.configured ? <><CheckCircle2 size={13} className="text-brand" /> configuré {c.secret.last4 ? `…${c.secret.last4}` : ''}</> : <><CircleDashed size={13} className="text-muted" /> pas de secret</>}
-                </span>
-                {can('admin') && (
-                  <Button size="sm" onClick={() => setEditing(c)}>
-                    <KeyRound size={12} /> Secret
-                  </Button>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
-      <Dialog
-        open={!!editing}
-        onOpenChange={(o) => { if (!o) { setEditing(null); setSecret(''); } }}
-        title={`Secret — ${editing?.label ?? ''}`}
-        description="La valeur est chiffrée côté serveur. Elle ne sera plus jamais affichée (seuls les 4 derniers caractères)."
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setEditing(null)}>Annuler</Button>
-            <Button variant="primary" disabled={secret.length < 8 || save.isPending} onClick={() => save.mutate()}>Enregistrer</Button>
-          </>
-        }
-      >
-        <Label>Clé API / token</Label>
-        <Input type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} />
       </Dialog>
     </>
   );

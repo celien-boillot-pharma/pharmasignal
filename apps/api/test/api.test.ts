@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { inArray, like } from 'drizzle-orm';
+import { eq, inArray, like } from 'drizzle-orm';
 import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
-import { createDb, credentials, users, type Db } from '@pg/db';
+import { connectors, createDb, credentials, users, type Db } from '@pg/db';
 import { DEFAULT_SCORING_CONFIG } from '@pg/shared';
 import { buildApp } from '../src/app.js';
 import { decryptSecret, encryptSecret } from '../src/crypto.js';
@@ -61,7 +61,9 @@ describe.skipIf(!hasDb)('API (integration, local dev DB)', () => {
   afterAll(async () => {
     // Users referenced by the immutable audit log cannot be deleted: deactivate test accounts instead.
     await db.update(users).set({ isActive: false }).where(like(users.email, `%${RUN}%`));
-    await db.delete(credentials).where(inArray(credentials.key, ['bodacc']));
+    await db.delete(credentials).where(inArray(credentials.key, ['hubspot:token']));
+    await db.update(connectors).set({ lastTestOk: null, lastTestMessage: null, enabled: false }).where(eq(connectors.key, 'hubspot'));
+    await db.delete(connectors).where(like(connectors.key, `mcp_test_${RUN}%`));
     await app.close();
     await pool.end();
   });
@@ -121,8 +123,9 @@ describe.skipIf(!hasDb)('API (integration, local dev DB)', () => {
     expect((await app.inject({ method: 'GET', url: '/api/admin/audit', headers: h })).statusCode).toBe(403);
     const preview = await app.inject({ method: 'POST', url: '/api/scoring/preview', headers: h, payload: { config: DEFAULT_SCORING_CONFIG } });
     expect(preview.statusCode).toBe(403);
-    const secret = await app.inject({ method: 'PUT', url: '/api/connectors/bodacc/secret', headers: h, payload: { value: 'abcdefghijk' } });
+    const secret = await app.inject({ method: 'PUT', url: '/api/connectors/hubspot/secret', headers: h, payload: { field: 'token', value: 'abcdefghijk' } });
     expect(secret.statusCode).toBe(403);
+    expect((await app.inject({ method: 'POST', url: '/api/connectors/hubspot/run', headers: h })).statusCode).toBe(403);
   });
 
   it('rejects weak passwords', async () => {
@@ -145,13 +148,36 @@ describe.skipIf(!hasDb)('API (integration, local dev DB)', () => {
     expect((await login(email, 'Correct-123456')).res.statusCode).toBe(429);
   });
 
-  it('stores connector secrets encrypted and never returns them', async () => {
+  it('stores connector secrets encrypted per field and never returns them', async () => {
     const h = { cookie: admin.cookie, origin, 'x-csrf-token': admin.csrf };
-    const put = await app.inject({ method: 'PUT', url: '/api/connectors/bodacc/secret', headers: h, payload: { value: 'test-secret-value-9876' } });
+    const put = await app.inject({ method: 'PUT', url: '/api/connectors/hubspot/secret', headers: h, payload: { field: 'token', value: 'pat-test-secret-9876' } });
     expect(put.json()).toEqual({ configured: true, last4: '9876' });
+    const bad = await app.inject({ method: 'PUT', url: '/api/connectors/hubspot/secret', headers: h, payload: { field: 'password', value: 'whatever-1234' } });
+    expect(bad.statusCode).toBe(400);
     const list = await app.inject({ method: 'GET', url: '/api/connectors', headers: h });
-    expect(list.body).not.toContain('test-secret-value');
-    expect(list.json().find((c: { key: string }) => c.key === 'bodacc').secret).toEqual({ configured: true, last4: '9876' });
+    expect(list.body).not.toContain('pat-test-secret');
+    const hs = list.json().connectors.find((c: { key: string }) => c.key === 'hubspot');
+    expect(hs.secrets.token).toMatchObject({ configured: true, last4: '9876' });
+    expect(hs.availability).toBe('available');
+  });
+
+  it('refuses to enable or run a connector that has not passed its connection test', async () => {
+    const h = { cookie: admin.cookie, origin, 'x-csrf-token': admin.csrf };
+    expect((await app.inject({ method: 'PATCH', url: '/api/connectors/hubspot', headers: h, payload: { enabled: true } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'POST', url: '/api/connectors/hubspot/run', headers: h })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'PATCH', url: '/api/connectors/hubspot', headers: h, payload: { scheduleCron: 'not a cron' } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'PATCH', url: '/api/connectors/hubspot', headers: h, payload: { scheduleCron: '0 */4 * * *' } })).statusCode).toBe(200);
+  });
+
+  it('creates and deletes an MCP connector (HTTPS only)', async () => {
+    const h = { cookie: admin.cookie, origin, 'x-csrf-token': admin.csrf };
+    expect((await app.inject({ method: 'POST', url: '/api/connectors/mcp', headers: h, payload: { label: 'x', url: 'http://evil.example/mcp' } })).statusCode).toBe(400);
+    const created = await app.inject({ method: 'POST', url: '/api/connectors/mcp', headers: h, payload: { label: `Test ${RUN}`, url: 'https://mcp.example.test/mcp' } });
+    expect(created.statusCode).toBe(200);
+    const key = created.json().key as string;
+    expect(key).toMatch(/^mcp_test_/);
+    expect((await app.inject({ method: 'DELETE', url: `/api/connectors/${key}`, headers: h })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'DELETE', url: '/api/connectors/hubspot', headers: h })).statusCode).toBe(400);
   });
 
   it('lists, filters, sorts and paginates organizations', async () => {

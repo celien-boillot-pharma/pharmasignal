@@ -1,0 +1,28 @@
+{
+  "name": "@pg/connectors",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@pg/shared": "workspace:*",
+    "stream-json": "1.9.1",
+    "zod": "4.1.12",
+    "stream-chain": "2.2.5"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.1",
+    "@types/stream-json": "1.7.8",
+    "typescript": "5.9.3",
+    "vitest": "3.2.4",
+    "@types/stream-chain": "2.1.0"
+  }
+}

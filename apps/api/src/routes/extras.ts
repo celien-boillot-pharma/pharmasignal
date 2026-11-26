@@ -8,6 +8,7 @@ import {
   identityMatches,
   organizations,
   pushBatches,
+  runSuppressionRule,
   scores,
   signals,
   suppressionEntries,
@@ -94,37 +95,9 @@ export const extraRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app, { en
     const [rule] = await app.db.select().from(suppressionRules).where(eq(suppressionRules.id, req.params.id));
     if (!rule) return reply.code(404).send({ error: 'not_found', message: 'Règle introuvable.' });
     if (rule.source !== 'internal') return reply.code(400).send({ error: 'connector', message: 'Source non connectée.' });
-    const cond = rootConditionSchema.parse(rule.condition);
-    const targets = await app.db
-      .select({ id: organizations.id })
-      .from(organizations)
-      .leftJoin(scores, eq(scores.organizationId, organizations.id))
-      .where(ruleMatches(cond, rule.targetListKey, rule.action));
-    const ids = targets.map((t) => t.id);
-    if (ids.length && rule.action === 'add') {
-      const [list] = await app.db.select().from(suppressionLists).where(eq(suppressionLists.key, rule.targetListKey));
-      const ttl = rule.ttlDays ?? list?.defaultTtlDays ?? null;
-      for (let i = 0; i < ids.length; i += 500) {
-        await app.db.insert(suppressionEntries).values(
-          ids.slice(i, i + 500).map((organizationId) => ({
-            listKey: rule.targetListKey,
-            organizationId,
-            reason: `Règle « ${rule.name} »`,
-            source: 'rule',
-            ruleId: rule.id,
-            expiresAt: list?.isPermanent || !ttl ? null : new Date(Date.now() + ttl * 86_400_000),
-          })),
-        );
-      }
-    } else if (ids.length) {
-      await app.db
-        .update(suppressionEntries)
-        .set({ removedAt: new Date(), removedReason: `Règle « ${rule.name} »` })
-        .where(and(inArray(suppressionEntries.organizationId, ids), eq(suppressionEntries.listKey, rule.targetListKey), isNull(suppressionEntries.removedAt)));
-    }
-    await app.db.update(suppressionRules).set({ lastRunAt: new Date() }).where(eq(suppressionRules.id, rule.id));
-    await app.audit(req, 'rule.run', 'suppression_rule', rule.id, null, { affected: ids.length });
-    return { affected: ids.length };
+    const affected = await runSuppressionRule(app.db, rule.id);
+    await app.audit(req, 'rule.run', 'suppression_rule', rule.id, null, { affected });
+    return { affected };
   });
 
   // ─── Identity review ───────────────────────────────────────────────────────────

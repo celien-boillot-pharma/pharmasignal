@@ -5,3 +5,4 @@ export * from './roles.js';
 export * from './dsl.js';
 export * from './playbooks.js';
 export * from './personalization.js';
+export * from './connectors.js';

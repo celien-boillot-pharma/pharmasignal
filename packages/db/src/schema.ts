@@ -120,12 +120,16 @@ export const organizations = pgTable(
     customerStatus: text('customer_status', { enum: ['prospect', 'client', 'ex_client'] }).notNull().default('prospect'),
     dataQualityScore: integer('data_quality_score'),
     mergedIntoId: uuid('merged_into_id'),
+    /** Fictitious demo row (seed). Real rows come from connectors (FINESS, HubSpot…). */
+    isDemo: boolean('is_demo').notNull().default(false),
     ...timestamps,
     ...softDelete,
   },
   (t) => [
     uniqueIndex('org_finess_et_uq').on(t.finessEt).where(sql`${t.finessEt} is not null and ${t.deletedAt} is null`),
-    uniqueIndex('org_siret_uq').on(t.siret).where(sql`${t.siret} is not null and ${t.deletedAt} is null`),
+    // Not unique: the real FINESS feed has SIRETs shared by several establishments (docs/SOURCES.md, FINESS risks).
+    index('org_siret_idx').on(t.siret),
+    index('org_hubspot_idx').on(t.hubspotCompanyId),
     index('org_siren_idx').on(t.siren),
     index('org_department_idx').on(t.department),
     index('org_name_trgm_idx').using('gin', sql`${t.normalizedName} gin_trgm_ops`),
@@ -200,6 +204,14 @@ export const rawEvents = pgTable(
 export const connectors = pgTable('connectors', {
   key: text('key').primaryKey(),
   label: text('label').notNull(),
+  kind: text('kind', { enum: ['builtin', 'mcp'] }).notNull().default('builtin'),
+  /** Non-secret configuration (mappings, base ids, MCP url…). Secrets live in `credentials`. */
+  config: jsonb('config').$type<Record<string, unknown>>().notNull().default({}),
+  /** Last health-check discovery (pipelines, fields, tools…). */
+  discovered: jsonb('discovered').$type<Record<string, unknown>>(),
+  lastTestAt: timestamp('last_test_at', { withTimezone: true }),
+  lastTestOk: boolean('last_test_ok'),
+  lastTestMessage: text('last_test_message'),
   enabled: boolean('enabled').notNull().default(false),
   mode: text('mode', { enum: ['mock', 'live'] }).notNull().default('mock'),
   scheduleCron: text('schedule_cron'),
@@ -225,6 +237,8 @@ export const syncRuns = pgTable(
     errorCount: integer('error_count').notNull().default(0),
     estimatedCost: numeric('estimated_cost', { mode: 'number' }).notNull().default(0),
     error: text('error'),
+    trigger: text('trigger', { enum: ['schedule', 'manual'] }).notNull().default('manual'),
+    details: jsonb('details').$type<{ notes?: string[]; removed?: number; unmatched?: number; unmatchedSample?: string[]; organizationsCreated?: number; organizationsUpdated?: number; closed?: number }>(),
   },
   (t) => [index('sync_runs_connector_idx').on(t.connectorKey, t.startedAt)],
 );
@@ -362,6 +376,8 @@ export const suppressionEntries = pgTable(
     reason: text('reason').notNull(),
     source: text('source').notNull(),
     ruleId: uuid('rule_id').references(() => suppressionRules.id),
+    /** Stable id of the fact in the source (e.g. `deal:123:456`), for re-sync. */
+    externalRef: text('external_ref'),
     addedAt: timestamp('added_at', { withTimezone: true }).notNull().defaultNow(),
     expiresAt: timestamp('expires_at', { withTimezone: true }),
     removedAt: timestamp('removed_at', { withTimezone: true }),
@@ -372,6 +388,7 @@ export const suppressionEntries = pgTable(
     index('supp_org_idx').on(t.organizationId).where(sql`${t.removedAt} is null`),
     index('supp_contact_idx').on(t.contactId).where(sql`${t.removedAt} is null`),
     index('supp_email_idx').on(sql`lower(${t.email})`).where(sql`${t.removedAt} is null`),
+    index('supp_source_list_idx').on(t.source, t.listKey).where(sql`${t.removedAt} is null`),
   ],
 );
 
@@ -489,3 +506,10 @@ export const identityMatches = pgTable(
   },
   (t) => [index('identity_matches_status_idx').on(t.status, t.confidence)],
 );
+
+/** Small key/value store for system state (worker heartbeat…). */
+export const systemState = pgTable('system_state', {
+  key: text('key').primaryKey(),
+  value: jsonb('value').notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});

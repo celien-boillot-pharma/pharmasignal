@@ -18,7 +18,8 @@
   "dependencies": {
     "@pg/shared": "workspace:*",
     "drizzle-orm": "0.45.4",
-    "pg": "8.16.3"
+    "pg": "8.16.3",
+    "@pg/connectors": "workspace:*"
   },
   "devDependencies": {
     "@node-rs/argon2": "2.0.2",

@@ -14,3 +14,6 @@ export function createDb(url = process.env.DATABASE_URL): { db: Db; pool: pg.Poo
 export * from './scoring-service.js';
 export * from './dsl-compiler.js';
 export * from './lists-service.js';
+export * from './crypto.js';
+export * from './rules-service.js';
+export * from './sync-service.js';

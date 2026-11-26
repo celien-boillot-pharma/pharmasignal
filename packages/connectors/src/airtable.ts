@@ -1,0 +1,97 @@
+import { airtableConfigSchema, suggestListForAirtableMotif } from '@pg/shared';
+import { ConnectorHttpError, normFiness, normSiret, readJson } from './http.js';
+import { emptyOutput, type ConnectorAdapter, type ConnectorContext } from './types.js';
+
+/**
+ * Airtable Web API — READ ONLY (GET list records + base schema). Rate limit 5 req/s per base → ~4 req/s here.
+ * Docs: airtable.com/developers/web/api/list-records
+ */
+
+const BASE = 'https://api.airtable.com/v0';
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+interface RecordsPage {
+  records: Array<{ id: string; fields: Record<string, unknown> }>;
+  offset?: string;
+}
+
+const auth = (ctx: ConnectorContext) => {
+  if (!ctx.secrets.token) throw new Error('Jeton Airtable manquant.');
+  return { authorization: `Bearer ${ctx.secrets.token}` };
+};
+
+function target(ctx: ConnectorContext) {
+  const cfg = airtableConfigSchema.parse(ctx.config);
+  const baseId = cfg.baseId ?? ctx.secrets.baseId;
+  const tableId = cfg.tableId ?? ctx.secrets.tableId;
+  if (!baseId || !tableId) throw new Error('Base et table Airtable à renseigner.');
+  return { cfg, baseId, tableId };
+}
+
+const asText = (v: unknown): string | null => {
+  if (v === null || v === undefined) return null;
+  if (typeof v === 'string') return v.trim() || null;
+  if (typeof v === 'number') return String(v);
+  if (typeof v === 'object' && 'name' in (v as object)) return String((v as { name: unknown }).name);
+  if (Array.isArray(v)) return asText(v[0]);
+  return null;
+};
+
+export const airtableAdapter: ConnectorAdapter = {
+  key: 'airtable',
+  async health(ctx) {
+    try {
+      const { baseId, tableId } = target(ctx);
+      const page = await readJson<RecordsPage>(`${BASE}/${baseId}/${encodeURIComponent(tableId)}?pageSize=3`, { headers: auth(ctx), fetchImpl: ctx.fetch, retries: 1 });
+      let fields: Array<{ name: string; type: string; choices: string[] }> = [];
+      try {
+        const meta = await readJson<{ tables: Array<{ id: string; name: string; fields: Array<{ name: string; type: string; options?: { choices?: Array<{ name: string }> } }> }> }>(`${BASE}/meta/bases/${baseId}/tables`, { headers: auth(ctx), fetchImpl: ctx.fetch, retries: 1 });
+        const table = meta.tables.find((t) => t.id === tableId || t.name === tableId);
+        fields = (table?.fields ?? []).map((f) => ({ name: f.name, type: f.type, choices: f.options?.choices?.map((c) => c.name) ?? [] }));
+      } catch {
+        fields = [...new Set(page.records.flatMap((r) => Object.keys(r.fields)))].map((name) => ({ name, type: 'unknown', choices: [] }));
+      }
+      return { ok: true, message: `Connecté : table lisible, ${fields.length} champs détectés.`, discovered: { fields } };
+    } catch (e) {
+      const msg = e instanceof ConnectorHttpError && (e.status === 401 || e.status === 403) ? 'Jeton refusé ou base non autorisée pour ce jeton.' : e instanceof ConnectorHttpError && e.status === 404 ? 'Base ou table introuvable.' : (e as Error).message;
+      return { ok: false, message: msg };
+    }
+  },
+  async run(ctx) {
+    const { cfg, baseId, tableId } = target(ctx);
+    const out = emptyOutput();
+    const motifMap = new Map(cfg.motifs.map((m) => [m.value, m.listKey]));
+    const active = new Set(cfg.activeStatuses);
+    const lists = new Set<string>();
+    let offset: string | undefined;
+    let skipped = 0;
+    do {
+      const page = await readJson<RecordsPage>(`${BASE}/${baseId}/${encodeURIComponent(tableId)}?pageSize=100${offset ? `&offset=${encodeURIComponent(offset)}` : ''}`, {
+        headers: auth(ctx),
+        fetchImpl: ctx.fetch,
+        signal: ctx.signal,
+      });
+      for (const r of page.records) {
+        out.read += 1;
+        const status = asText(r.fields[cfg.statusField]);
+        if (active.size && (!status || !active.has(status))) continue;
+        const finess = normFiness(asText(r.fields[cfg.finessField]));
+        const siret = normSiret(asText(r.fields[cfg.siretField]));
+        if (!finess && !siret) {
+          skipped += 1;
+          continue;
+        }
+        const motif = asText(r.fields[cfg.motifField]) ?? '';
+        const listKey = (motifMap.has(motif) ? motifMap.get(motif) : suggestListForAirtableMotif(motif)) ?? cfg.defaultListKey;
+        if (!listKey) continue;
+        lists.add(listKey);
+        out.suppressions.push({ listKey, finess, siret, reason: `Airtable : ${status ?? ''}${motif ? ` — ${motif}` : ''}`, externalRef: `record:${r.id}` });
+      }
+      offset = page.offset;
+      if (offset) await pause(250);
+    } while (offset);
+    out.ownedLists = [...lists];
+    out.notes.push(`${out.read} lignes lues, ${out.suppressions.length} retenues, ${skipped} sans FINESS ni SIRET.`);
+    return out;
+  },
+};

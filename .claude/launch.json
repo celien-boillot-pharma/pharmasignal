@@ -4,20 +4,38 @@
     {
       "name": "db",
       "runtimeExecutable": "bash",
-      "runtimeArgs": ["-c", "export PATH=\"$HOME/.local/node/bin:$PATH\" && pnpm db:start"],
+      "runtimeArgs": [
+        "-c",
+        "export PATH=\"$HOME/.local/node/bin:$PATH\" && pnpm db:start"
+      ],
       "port": 54329
     },
     {
       "name": "api",
       "runtimeExecutable": "bash",
-      "runtimeArgs": ["-c", "export PATH=\"$HOME/.local/node/bin:$PATH\" && pnpm dev:api"],
+      "runtimeArgs": [
+        "-c",
+        "export PATH=\"$HOME/.local/node/bin:$PATH\" && pnpm dev:api"
+      ],
       "port": 3001
     },
     {
       "name": "web",
       "runtimeExecutable": "bash",
-      "runtimeArgs": ["-c", "export PATH=\"$HOME/.local/node/bin:$PATH\" && pnpm dev:web"],
+      "runtimeArgs": [
+        "-c",
+        "export PATH=\"$HOME/.local/node/bin:$PATH\" && pnpm dev:web"
+      ],
       "port": 5173
+    },
+    {
+      "name": "worker",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-c",
+        "export PATH=\"$HOME/.local/node/bin:$PATH\" && pnpm dev:worker"
+      ],
+      "port": 3002
     }
   ]
 }

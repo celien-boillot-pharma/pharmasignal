@@ -28,6 +28,7 @@ Dans un troisième terminal :
 
 ```bash
 pnpm dev:web        # http://localhost:5173
+pnpm dev:worker     # synchronisations planifiées des connecteurs (lecture seule)
 ```
 
 Connexion : `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`, à lire dans votre fichier `.env`.

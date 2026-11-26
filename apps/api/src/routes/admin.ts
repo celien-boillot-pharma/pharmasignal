@@ -4,24 +4,20 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import {
   auditLog,
-  connectors,
-  credentials,
   organizations,
   sessions,
   suppressionEntries,
   suppressionLists,
-  syncRuns,
   users,
 } from '@pg/db';
 import { ROLES } from '@pg/shared';
-import { encryptSecret } from '../crypto.js';
 import type { Env } from '../env.js';
 import { passwordSchema } from './auth.js';
 import { ADMINS, ALL, EDITORS } from './roles.js';
 
 const activeEntry = sql`(${suppressionEntries.removedAt} is null and (${suppressionEntries.expiresAt} is null or ${suppressionEntries.expiresAt} > now()))`;
 
-export const adminRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app, { env }) => {
+export const adminRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app) => {
   // ─── Blacklists ──────────────────────────────────────────────────────────────
   app.get('/api/suppression/lists', { config: { auth: ALL } }, async () => {
     const counts = await app.db
@@ -141,44 +137,6 @@ export const adminRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app, { en
         .returning();
       await app.audit(req, 'suppression.remove', 'suppression_entry', req.params.id, before, after);
       return { ok: true };
-    },
-  );
-
-  // ─── Connectors & secrets ────────────────────────────────────────────────────
-  app.get('/api/connectors', { config: { auth: ALL } }, async (req) => {
-    const rows = await app.db.select().from(connectors).orderBy(connectors.label);
-    const creds = await app.db.select({ key: credentials.key, last4: credentials.last4, updatedAt: credentials.updatedAt }).from(credentials);
-    const credByKey = new Map(creds.map((c) => [c.key, c]));
-    const lastRuns = await app.db
-      .selectDistinctOn([syncRuns.connectorKey], { key: syncRuns.connectorKey, status: syncRuns.status, finishedAt: syncRuns.finishedAt, readCount: syncRuns.readCount })
-      .from(syncRuns)
-      .orderBy(syncRuns.connectorKey, desc(syncRuns.startedAt));
-    const runByKey = new Map(lastRuns.map((r) => [r.key, r]));
-    const isAdmin = req.user!.role === 'admin';
-    return rows.map((c) => ({
-      ...c,
-      cursor: undefined,
-      secret: credByKey.has(c.key) ? { configured: true, last4: isAdmin ? credByKey.get(c.key)?.last4 : undefined } : { configured: false },
-      lastRun: runByKey.get(c.key) ?? null,
-    }));
-  });
-
-  app.put(
-    '/api/connectors/:key/secret',
-    {
-      config: { auth: ADMINS },
-      schema: { params: z.object({ key: z.string().regex(/^[a-z_]+$/) }), body: z.object({ value: z.string().min(8).max(4000) }) },
-    },
-    async (req, reply) => {
-      const [c] = await app.db.select().from(connectors).where(eq(connectors.key, req.params.key));
-      if (!c) return reply.code(404).send({ error: 'not_found', message: 'Connecteur inconnu.' });
-      const enc = encryptSecret(req.body.value, env.MASTER_KEY, env.MASTER_KEY_ID);
-      await app.db
-        .insert(credentials)
-        .values({ key: c.key, ...enc, updatedBy: req.user!.id })
-        .onConflictDoUpdate({ target: credentials.key, set: { ...enc, updatedBy: req.user!.id, updatedAt: new Date() } });
-      await app.audit(req, 'secret.set', 'credential', c.key, null, { last4: enc.last4 });
-      return { configured: true, last4: enc.last4 };
     },
   );
 
