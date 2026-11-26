@@ -57,7 +57,7 @@ export function departmentFromInsee(cog: string | null, postalCode: string | nul
 }
 
 /** Pure mapper: one EJ (pmej item) → pharmacy establishments (EGE of category 620). */
-export function mapPmej(pmej: Json): OrgUpsert[] {
+export function mapPmej(pmej: Json, now: Date = new Date()): OrgUpsert[] {
   const ej = (pmej.informationsGeneralesPMEJ ?? {}) as Json;
   const out: OrgUpsert[] = [];
   for (const ege of (pmej.ege as Json[] | undefined) ?? []) {
@@ -76,8 +76,10 @@ export function mapPmej(pmej: Json): OrgUpsert[] {
     const city = str(addr.ligneAcheminement)?.replace(/^\d{5}\s*/, '') ?? null;
     const closedAt = str(info.dateFermeture);
     const etat = str(ege.etatObjet);
-    // `etatObjet` dictionary is not fully documented (docs/SOURCES.md, À VÉRIFIER): a closing date wins.
-    const closed = !!closedAt || (etat !== null && !/^(A|ACTIF|ACTIVE)$/i.test(etat));
+    // `etatObjet` dictionary is not fully documented (docs/SOURCES.md, À VÉRIFIER): a PAST closing date wins;
+    // a future closing date is a scheduled closure — the pharmacy is still open until then.
+    const closingPassed = !!closedAt && closedAt <= now.toISOString().slice(0, 10);
+    const closed = closingPassed || (!closedAt && etat !== null && !/^(A|ACTIF|ACTIVE)$/i.test(etat));
     out.push({
       finessEt,
       finessEj: str(ej.numFinessPm),

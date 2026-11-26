@@ -48,6 +48,11 @@ describe('FINESS mapper', () => {
     expect(lac).toMatchObject({ siret: '91234567800017', siren: '912345678', name: 'PHARMACIE DU LAC', department: '01', city: 'BOURG EN BRESSE', lat: 46.2052, phone: '0474000000', status: 'active', openedAt: '2026-10-01' });
     expect(closed).toMatchObject({ status: 'closed', department: '2A' });
   });
+  it('keeps a pharmacy open until its scheduled closing date', () => {
+    const scheduled = { ege: [{ categorieentiteGeographiqueExercice: '620', informationsGeneralesEGE: { numFinessEge: '010000999', dateFermeture: '2026-12-31' }, etatObjet: 'A' }] };
+    expect(mapPmej(scheduled, new Date('2026-11-26'))[0]?.status).toBe('active');
+    expect(mapPmej(scheduled, new Date('2027-01-02'))[0]?.status).toBe('closed');
+  });
   it('derives departments (Corsica, overseas, postal fallback)', () => {
     expect(departmentFromInsee('97411', null)).toBe('974');
     expect(departmentFromInsee('2B033', null)).toBe('2B');
