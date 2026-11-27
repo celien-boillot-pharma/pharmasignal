@@ -238,7 +238,7 @@ export const syncRuns = pgTable(
     estimatedCost: numeric('estimated_cost', { mode: 'number' }).notNull().default(0),
     error: text('error'),
     trigger: text('trigger', { enum: ['schedule', 'manual'] }).notNull().default('manual'),
-    details: jsonb('details').$type<{ notes?: string[]; removed?: number; unmatched?: number; unmatchedSample?: string[]; organizationsCreated?: number; organizationsUpdated?: number; closed?: number; contactsCreated?: number; signalsCreated?: number; pendingReview?: number }>(),
+    details: jsonb('details').$type<{ notes?: string[]; removed?: number; unmatched?: number; unmatchedSample?: string[]; organizationsCreated?: number; organizationsUpdated?: number; closed?: number; contactsCreated?: number; signalsCreated?: number; pendingReview?: number; meetings?: number }>(),
   },
   (t) => [index('sync_runs_connector_idx').on(t.connectorKey, t.startedAt)],
 );
@@ -513,3 +513,44 @@ export const systemState = pgTable('system_state', {
   value: jsonb('value').notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+// ─── Meetings (Calendly, read-only, ADR 0008) ─────────────────────────────────
+
+/**
+ * One row per booking (Calendly invitee). State mirrors the source (re-read every 5 min + signed webhook).
+ * Free-text answers are NOT stored (data minimisation): only pharmacy name and phone.
+ */
+export const meetings = pgTable(
+  'meetings',
+  {
+    id: id(),
+    source: text('source').notNull(),
+    /** Invitee URI in Calendly: stable, unique per booking. */
+    externalId: text('external_id').notNull(),
+    eventUri: text('event_uri'),
+    eventName: text('event_name').notNull(),
+    hostName: text('host_name'),
+    startTime: timestamp('start_time', { withTimezone: true }).notNull(),
+    endTime: timestamp('end_time', { withTimezone: true }),
+    status: text('status', { enum: ['active', 'canceled'] }).notNull(),
+    noShow: boolean('no_show').notNull().default(false),
+    rescheduled: boolean('rescheduled').notNull().default(false),
+    inviteeName: text('invitee_name'),
+    inviteeEmail: text('invitee_email'),
+    inviteePhone: text('invitee_phone'),
+    pharmacyName: text('pharmacy_name'),
+    organizationId: uuid('organization_id').references(() => organizations.id),
+    bookedAt: timestamp('booked_at', { withTimezone: true }).notNull(),
+    canceledAt: timestamp('canceled_at', { withTimezone: true }),
+    canceledBy: text('canceled_by'),
+    utm: jsonb('utm').$type<Record<string, string | null>>().notNull().default({}),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex('meetings_source_external_uq').on(t.source, t.externalId),
+    index('meetings_start_idx').on(t.startTime),
+    index('meetings_booked_idx').on(t.bookedAt),
+    index('meetings_org_idx').on(t.organizationId),
+    index('meetings_email_idx').on(sql`lower(${t.inviteeEmail})`),
+  ],
+);

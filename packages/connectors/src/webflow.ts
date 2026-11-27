@@ -74,7 +74,12 @@ export function mapSubmission(sub: WfSubmission, role: 'simulator' | 'contact', 
     ageDays < cfg.inboundExclusionDays
       ? { listKey: 'inbound_actif', email, reason: `Lead inbound (${role === 'simulator' ? 'simulateur' : 'formulaire de contact'}) : traité par les commerciaux`, externalRef: `webflow:${sub.id}:inbound`, ttlDays: Math.ceil(cfg.inboundExclusionDays - ageDays) }
       : null;
-  return { signal, suppression };
+  // Simulator → Brevo follow-up sequence (3 emails over ~7 days): hard block for any outbound while it runs.
+  const sequence =
+    role === 'simulator' && ageDays < cfg.sequenceDays
+      ? { listKey: 'sequence_simulateur', email, reason: 'Séquence de relance simulateur (Brevo) en cours : aucun email ni séquence', externalRef: `simulator-sequence:${email}:${day}`, ttlDays: cfg.sequenceDays - ageDays }
+      : null;
+  return { signal, suppression, sequence };
 }
 
 export const webflowAdapter: ConnectorAdapter = {
@@ -114,6 +119,7 @@ export const webflowAdapter: ConnectorAdapter = {
           kept += 1;
           out.signals.push(m.signal);
           if (m.suppression) out.suppressions.push(m.suppression);
+          if (m.sequence) out.suppressions.push(m.sequence);
         }
         offset += page.formSubmissions.length;
         if (page.formSubmissions.length === 0 || offset >= page.pagination.total) break;

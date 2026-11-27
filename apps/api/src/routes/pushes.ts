@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { listLemlistCampaigns } from '@pg/connectors';
@@ -21,7 +21,7 @@ import {
   targetContacts,
   users,
 } from '@pg/db';
-import { buildVariables, validateVariables, type LemlistVariables } from '@pg/shared';
+import { buildVariables, HARD_BLOCK_LISTS, validateVariables, type LemlistVariables } from '@pg/shared';
 import type { Env } from '../env.js';
 import { ALL, EDITORS } from './roles.js';
 
@@ -123,6 +123,14 @@ export const pushRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app, { env
           .where(inArray(signals.organizationId, orgIds))
           .orderBy(signals.organizationId, signals.signalTypeKey, desc(signals.occurredAt)),
       ]);
+      // Blacklists by email too (e.g. simulator sequence of an email not yet attached to the pharmacy).
+      const targetEmails = [...new Set([...targets.values()].map((c) => c.email?.toLowerCase()).filter(Boolean) as string[])];
+      const suppByEmail = targetEmails.length
+        ? Map.groupBy(
+            await app.db.select({ email: suppressionEntries.email, listKey: suppressionEntries.listKey }).from(suppressionEntries).where(and(inArray(sql`lower(${suppressionEntries.email})`, targetEmails), activeSuppression)),
+            (s) => s.email!.toLowerCase(),
+          )
+        : new Map<string, Array<{ email: string | null; listKey: string }>>();
       const suppByOrg = Map.groupBy(supp, (s) => s.orgId);
       const evidence = new Map(evidenceRows.map((e) => [`${e.orgId}:${e.key}`, e.excerpt]));
 
@@ -141,14 +149,15 @@ export const pushRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app, { env
           score: { total: s?.total ?? 0, temperature: s?.temperature ?? 'cold' },
           topSignal: key ? { key, label: labels.get(key) ?? key, occurredAt: s?.topSignalAt ?? null, excerpt: evidence.get(`${o.id}:${key}`) ?? null } : null,
         });
-        const blocked = suppByOrg.get(o.id);
+        const blockedLists = [...new Set([...(suppByOrg.get(o.id) ?? []), ...((c.email && suppByEmail.get(c.email.toLowerCase())) || [])].map((b) => b.listKey))];
+        const blocked = blockedLists.length ? blockedLists : null;
         const noEmail = !c.email || c.emailStatus === 'invalid';
         items.push({
           batchId: batch!.id,
           contactId: c.id,
           variables,
           excluded: !!blocked || noEmail,
-          exclusionReason: blocked ? `Blacklist : ${blocked.map((b) => b.listKey).join(', ')}` : noEmail ? 'Pas d’email valide' : null,
+          exclusionReason: blocked ? `Blacklist : ${blocked.join(', ')}` : noEmail ? 'Pas d’email valide' : null,
         });
       }
       for (let i = 0; i < items.length; i += 500) await app.db.insert(pushItems).values(items.slice(i, i + 500));
@@ -213,6 +222,18 @@ export const pushRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app, { env
       const [before] = await app.db.select().from(pushItems).where(eq(pushItems.id, req.params.id));
       if (!before) return reply.code(404).send({ error: 'not_found', message: 'Élément introuvable.' });
       if (!(await editable(before.batchId))) return reply.code(409).send({ error: 'locked', message: 'Envoi déjà validé : modification impossible.' });
+      // Hard blocks (simulator sequence running, opt-out) can never be re-included by hand (ADR 0008).
+      if (req.body.excluded === false && before.contactId) {
+        const [c] = await app.db.select({ orgId: contacts.organizationId, email: contacts.email }).from(contacts).where(eq(contacts.id, before.contactId));
+        const [hard] = c
+          ? await app.db
+              .select({ listKey: suppressionEntries.listKey })
+              .from(suppressionEntries)
+              .where(and(inArray(suppressionEntries.listKey, [...HARD_BLOCK_LISTS]), activeSuppression, or(eq(suppressionEntries.organizationId, c.orgId), c.email ? sql`lower(${suppressionEntries.email}) = ${c.email.toLowerCase()}` : sql`false`)))
+              .limit(1)
+          : [];
+        if (hard) return reply.code(409).send({ error: 'hard_block', message: hard.listKey === 'sequence_simulateur' ? 'Séquence de relance simulateur en cours : aucun email ni séquence possible avant sa fin.' : 'Contact désinscrit : ré-inclusion impossible.' });
+      }
       const [after] = await app.db
         .update(pushItems)
         .set({

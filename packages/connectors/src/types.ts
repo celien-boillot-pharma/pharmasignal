@@ -28,6 +28,8 @@ export interface SuppressionFact {
   siret?: string | null;
   hubspotCompanyId?: string | null;
   email?: string | null;
+  /** Any format: matched on the last 9 digits against pharmacy and contact phones. */
+  phone?: string | null;
   reason: string;
   externalRef: string;
   /** Additive facts only (not re-synchronized): expiry in days, e.g. inbound leads 30 d. */
@@ -51,17 +53,40 @@ export interface SignalFact {
   finess?: string | null;
   siret?: string | null;
   email?: string | null;
+  phone?: string | null;
   /** Free text used for identity review when no organization matches (e.g. pharmacy name). */
   label?: string | null;
   evidence: { excerpt?: string; url?: string; value?: string };
   dedupKey: string;
   confidence?: number;
+  /** false = not sent to the identity review queue when unmatched (follow-up facts of an already reviewed booking). */
+  reviewIfUnmatched?: boolean;
 }
 
 export interface LinkFact {
   finess?: string | null;
   siret?: string | null;
   hubspotCompanyId: string;
+}
+
+export interface MeetingFact {
+  externalId: string;
+  eventUri: string | null;
+  eventName: string;
+  hostName: string | null;
+  startTime: string;
+  endTime: string | null;
+  status: 'active' | 'canceled';
+  noShow: boolean;
+  rescheduled: boolean;
+  inviteeName: string | null;
+  email: string | null;
+  phone: string | null;
+  pharmacyName: string | null;
+  bookedAt: string;
+  canceledAt: string | null;
+  canceledBy: string | null;
+  utm: Record<string, string | null>;
 }
 
 export interface SyncOutput {
@@ -72,6 +97,10 @@ export interface SyncOutput {
   /** Lists fully owned by this run: entries of these lists from this source that are not re-emitted get removed. */
   ownedLists: string[];
   links: LinkFact[];
+  /** Bookings (Calendly): upserted by externalId, state mirrors the source. */
+  meetings?: MeetingFact[];
+  /** With meetings: the « RDV planifié » blacklist is rebuilt from the meetings table (start + N days). */
+  meetingFreezeDays?: number;
   read: number;
   notes: string[];
 }

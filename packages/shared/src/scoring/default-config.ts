@@ -50,6 +50,11 @@ export const DEFAULT_SCORING_CONFIG: ScoringConfig = scoringConfigSchema.parse({
     { key: 'revenue_growth', label: 'Hausse du CA > 10 %', category: 'intent', points: 8, halfLifeDays: 365, maxOccurrences: 1 },
     { key: 'works_extension', label: 'Travaux / agrandissement', category: 'intent', points: 10, halfLifeDays: 60, maxOccurrences: 1 },
     { key: 'peer_recommendation', label: 'Recommandé par un confrère client', category: 'intent', points: 50, halfLifeDays: 30, isHardTrigger: true, hardTriggerTtlDays: 21 },
+    // Inbound follow-up & meetings (ADR 0008). Points are proposals, editable in Scoring.
+    { key: 'simulator_sequence_ended', label: 'Relance simulateur terminée sans RDV', category: 'intent', points: 0, halfLifeDays: 30, maxOccurrences: 1, description: 'Fin des 3 emails Brevo : le lead peut être rappelé. Informatif (le simulateur compte déjà).' },
+    { key: 'meeting_booked', label: 'RDV pris (Calendly)', category: 'intent', points: 0, halfLifeDays: 30, maxOccurrences: 1, description: 'Informatif : l’officine est gelée par la blacklist « RDV planifié ».' },
+    { key: 'meeting_canceled', label: 'RDV annulé', category: 'intent', points: 20, halfLifeDays: 14, maxOccurrences: 1, description: 'Intérêt réel mais RDV annulé : à relancer.' },
+    { key: 'meeting_no_show', label: 'Absent au RDV (no-show)', category: 'intent', points: 15, halfLifeDays: 14, maxOccurrences: 1 },
     { key: 'not_interested', label: '« Pas intéressé »', category: 'negative', points: -40, halfLifeDays: 180, maxOccurrences: 1 },
     { key: 'contact_fatigue', label: 'Contacté < 30 j sans réponse', category: 'negative', points: -10, halfLifeDays: 30, maxOccurrences: 1 },
     { key: 'sequences_no_open', label: '2 séquences complètes sans ouverture', category: 'negative', points: -15, halfLifeDays: 120, maxOccurrences: 1 },

@@ -118,7 +118,21 @@ export const CONNECTOR_CATALOG: readonly ConnectorCatalogEntry[] = [
     fields: [{ key: 'apiKey', label: 'Clé API lemlist', type: 'secret', required: true, help: 'lemlist → Settings → Integrations → API. Garde-fou : aucun envoi tant que LEMLIST_DRY_RUN=true.' }],
     defaultCron: '30 */4 * * *',
   },
-  { key: 'calendly', label: 'Calendly', category: 'crm', availability: 'planned', description: 'RDV planifiés, annulés, no-show.', feeds: ['Blacklist « RDV planifié »'], scopes: ['PAT scopé lecture'], docsUrl: 'https://developer.calendly.com/', fields: [], defaultCron: '50 */4 * * *' },
+  {
+    key: 'calendly',
+    label: 'Calendly',
+    category: 'crm',
+    availability: 'available',
+    description: 'RDV pris, annulés, absents : relus toutes les 5 minutes, et en quelques secondes via le webhook signé une fois en production.',
+    feeds: ['Écran « Rendez-vous » (qui a pris quel RDV)', 'Blacklist « RDV planifié » (jusqu’à RDV + 30 j)', 'Signaux « RDV pris / annulé / absent »'],
+    scopes: ['scheduled_events:read', 'users:read', 'webhooks:read (optionnel)'],
+    docsUrl: 'https://developer.calendly.com/api-docs/calendly-api/scheduled-events/list-scheduled-events.md',
+    fields: [
+      { key: 'token', label: 'Personal Access Token', type: 'secret', required: true, help: 'Calendly → Profil → Developer (ou Intégrations) → Personal access tokens. Scopes de lecture uniquement. Pour voir les RDV de toute l’équipe, le jeton doit venir d’un admin de l’organisation.' },
+      { key: 'webhookSigningKey', label: 'Clé de signature du webhook (production)', type: 'secret', required: false, help: 'Choisie à la création de l’abonnement webhook (voir docs/RUNBOOK.md). Sans elle, le webhook est refusé et seul le relevé toutes les 5 minutes fonctionne.' },
+    ],
+    defaultCron: '*/5 * * * *',
+  },
   {
     key: 'rpps',
     label: 'Annuaire Santé / RPPS',
@@ -168,19 +182,31 @@ export const airtableConfigSchema = z.object({
 });
 export type AirtableConfig = z.infer<typeof airtableConfigSchema>;
 
+/**
+ * Brevo automation « Simulateur – relance (3 emails) »: +10 min, +2 d, +5 d → 7 d 10 min (read 2026-11-27),
+ * + 1 day of margin. During the sequence NO outbound email or sequence may reach the lead (hard block, ADR 0008).
+ */
+export const SIMULATOR_SEQUENCE_DEFAULT_DAYS = 8;
+/** Blacklists that nothing can override: not « ignorer les blacklists », not a manual re-inclusion in a push. */
+export const HARD_BLOCK_LISTS = ['sequence_simulateur', 'optout'] as const;
+const sequenceDays = z.number().int().min(1).max(60).default(SIMULATOR_SEQUENCE_DEFAULT_DAYS);
+
 export const webflowConfigSchema = z.object({
   siteId: z.string().regex(/^[a-f0-9]{24}$/, 'ID de site Webflow invalide').optional(),
   /** Forms grouped by formElementId (all instances of a component), with their role. */
   forms: z.array(z.object({ elementId: z.string(), name: z.string(), pages: z.array(z.string()).default([]), role: z.enum(['simulator', 'contact', 'ignore']) })).default([]),
   lookbackDays: z.number().int().min(1).max(3650).default(365),
   inboundExclusionDays: z.number().int().min(1).max(365).default(30),
+  sequenceDays,
 });
 export type WebflowConfig = z.infer<typeof webflowConfigSchema>;
+
 
 export const brevoConfigSchema = z.object({
   /** Lists whose members completed the simulator (Webflow → Make → Brevo follow-up). */
   simulatorListIds: z.array(z.number().int().positive()).default([]),
   inboundExclusionDays: z.number().int().min(1).max(365).default(30),
+  sequenceDays,
 });
 export type BrevoConfig = z.infer<typeof brevoConfigSchema>;
 
@@ -190,6 +216,16 @@ export const lemlistConfigSchema = z.object({
   syncSequences: z.boolean().default(true),
 });
 export type LemlistConfig = z.infer<typeof lemlistConfigSchema>;
+
+export const calendlyConfigSchema = z.object({
+  /** History read on each run (signals); the « RDV planifié » blacklist only keeps RDV + freezeDaysAfter. */
+  lookbackDays: z.number().int().min(1).max(365).default(90),
+  freezeDaysAfter: z.number().int().min(0).max(180).default(30),
+  /** Calendly custom questions used for matching (case-insensitive « contains »). */
+  pharmacyQuestion: z.string().max(100).default('pharmacie'),
+  phoneQuestion: z.string().max(100).default('téléphone'),
+});
+export type CalendlyConfig = z.infer<typeof calendlyConfigSchema>;
 
 export const suggestWebflowRole = (name: string): 'simulator' | 'contact' | 'ignore' => (/simu/i.test(name) ? 'simulator' : /contact/i.test(name) ? 'contact' : 'ignore');
 
@@ -211,6 +247,7 @@ export const mcpConfigSchema = z.object({
 export type McpConfig = z.infer<typeof mcpConfigSchema>;
 
 export const CRON_PRESETS = [
+  { value: '*/5 * * * *', label: 'Toutes les 5 minutes' },
   { value: '0 * * * *', label: 'Toutes les heures' },
   { value: '0 */4 * * *', label: 'Toutes les 4 heures' },
   { value: '15 */4 * * *', label: 'Toutes les 4 heures (à h+15)' },

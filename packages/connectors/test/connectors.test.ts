@@ -214,12 +214,18 @@ describe('Webflow', () => {
   });
   it('maps a submission to a signal + inbound exclusion, without copying the message', () => {
     const now = Date.parse('2026-11-27T10:00:00Z');
-    const m = mapSubmission({ id: 's1', displayName: 'Contact Form', dateSubmitted: '2026-11-20T09:00:00Z', formResponse: { Email: 'Titulaire@Pharma.test', Name: 'Martin', Prenom: 'Claire', Field: 'Message privé' } }, 'contact', { forms: [], lookbackDays: 365, inboundExclusionDays: 30 }, now);
+    const m = mapSubmission({ id: 's1', displayName: 'Contact Form', dateSubmitted: '2026-11-20T09:00:00Z', formResponse: { Email: 'Titulaire@Pharma.test', Name: 'Martin', Prenom: 'Claire', Field: 'Message privé' } }, 'contact', { forms: [], lookbackDays: 365, inboundExclusionDays: 30, sequenceDays: 8 }, now);
     expect(m?.signal).toMatchObject({ typeKey: 'contact_form', email: 'titulaire@pharma.test', label: 'Claire Martin', dedupKey: 'webflow:contact:s1' });
     expect(JSON.stringify(m)).not.toContain('Message privé');
     expect(m?.suppression?.ttlDays).toBe(23);
-    const sim = mapSubmission({ id: 's2', dateSubmitted: '2026-11-26T09:00:00Z', formResponse: { Email: 'a@b.test' } }, 'simulator', { forms: [], lookbackDays: 365, inboundExclusionDays: 30 }, now);
+    expect(m?.sequence).toBeNull(); // contact form: no Brevo sequence
+    const sim = mapSubmission({ id: 's2', dateSubmitted: '2026-11-26T09:00:00Z', formResponse: { Email: 'a@b.test' } }, 'simulator', { forms: [], lookbackDays: 365, inboundExclusionDays: 30, sequenceDays: 8 }, now);
     expect(sim?.signal.dedupKey).toBe('simulator:a@b.test:2026-11-26'); // same key as Brevo → no double count
+    // Brevo follow-up sequence: hard block until submission + 8 days (here 25 h old → 8 d − 25 h left).
+    expect(sim?.sequence).toMatchObject({ listKey: 'sequence_simulateur', email: 'a@b.test', externalRef: 'simulator-sequence:a@b.test:2026-11-26' });
+    expect(sim?.sequence?.ttlDays).toBeCloseTo(8 - 25 / 24, 5);
+    const old = mapSubmission({ id: 's3', dateSubmitted: '2026-11-10T09:00:00Z', formResponse: { Email: 'a@b.test' } }, 'simulator', { forms: [], lookbackDays: 365, inboundExclusionDays: 30, sequenceDays: 8 }, now);
+    expect(old?.sequence).toBeNull(); // sequence over
   });
 });
 
@@ -234,7 +240,8 @@ describe('Brevo adapter (mocked API)', () => {
     }) as typeof fetch;
     const out = await adapterFor('brevo')!.run({ secrets: { apiKey: 'k' }, config: { simulatorListIds: [30] }, fetch: f });
     expect(out.signals[0]).toMatchObject({ typeKey: 'simulator_completed', email: 'a@b.test', dedupKey: `simulator:a@b.test:${recent.slice(0, 10)}` });
-    expect(out.suppressions.map((s) => s.listKey).sort()).toEqual(['inbound_actif', 'optout']);
+    expect(out.suppressions.map((s) => s.listKey).sort()).toEqual(['inbound_actif', 'optout', 'sequence_simulateur']);
+    expect(out.suppressions.find((s) => s.listKey === 'sequence_simulateur')?.externalRef).toBe(`simulator-sequence:a@b.test:${recent.slice(0, 10)}`);
     expect(out.ownedLists).toEqual([]); // opt-outs are additive only
     expect(out.nextCursor).toEqual({ modifiedSince: '2026-11-20T00:00:00Z' });
   });
@@ -273,5 +280,74 @@ describe('lemlist', () => {
     expect(dup.status).toBe('duplicate');
     await expect(pushLeadToLemlist('k', 'cam1', { email: 'a@b.test' }, { batchStatus: 'approved', dryRunEnv: 'true' }, f)).rejects.toBeInstanceOf(PushRefused);
     expect(calls).toBe(2);
+  });
+});
+
+import { createHmac } from 'node:crypto';
+import { calendlyConfigSchema } from '@pg/shared';
+import { mapInvitee, verifyCalendlySignature } from '../src/index.js';
+
+describe('Calendly', () => {
+  const cfg = calendlyConfigSchema.parse({});
+  const ev = { uri: 'https://api.calendly.com/scheduled_events/EV1', name: 'Donateur - Prise de RDV', status: 'active' as const, start_time: '2026-12-03T09:00:00Z', end_time: '2026-12-03T09:30:00Z', event_memberships: [{ user_name: 'Pharmagreen' }] };
+  const inv = {
+    uri: 'https://api.calendly.com/scheduled_events/EV1/invitees/IN1',
+    email: 'Titulaire@Pharma.test',
+    name: 'Claire Martin',
+    status: 'active' as const,
+    created_at: '2026-11-27T08:00:00Z',
+    questions_and_answers: [
+      { question: 'Numéro de téléphone', answer: '+33 6 12 34 56 78' },
+      { question: 'Quel est le nom de votre pharmacie ? ', answer: 'Pharmacie du Centre' },
+      { question: 'Veuillez partager tout ce qui pourra être utile', answer: 'Texte libre privé' },
+    ],
+    tracking: { utm_source: 'lemlist', utm_campaign: 'nouveaux-titulaires', utm_medium: null, salesforce_uuid: null },
+  };
+  it('maps a booking without copying free-text answers', () => {
+    const m = mapInvitee(ev, inv, cfg);
+    expect(m.meeting).toMatchObject({ email: 'titulaire@pharma.test', phone: '+33 6 12 34 56 78', pharmacyName: 'Pharmacie du Centre', status: 'active', hostName: 'Pharmagreen', utm: { utm_source: 'lemlist', utm_campaign: 'nouveaux-titulaires' } });
+    expect(m.signals.map((s) => s.typeKey)).toEqual(['meeting_booked']);
+    expect(m.signals[0]?.label).toBe('Pharmacie du Centre — Claire Martin');
+    expect(JSON.stringify(m)).not.toContain('Texte libre privé');
+  });
+  it('emits cancel and no-show signals, but not for a reschedule', () => {
+    const canceled = mapInvitee(ev, { ...inv, status: 'canceled', cancellation: { canceler_type: 'invitee', created_at: '2026-11-28T08:00:00Z' } }, cfg);
+    expect(canceled.meeting.status).toBe('canceled');
+    expect(canceled.signals.map((s) => s.typeKey)).toEqual(['meeting_booked', 'meeting_canceled']);
+    expect(canceled.signals[1]?.reviewIfUnmatched).toBe(false);
+    const resched = mapInvitee(ev, { ...inv, status: 'canceled', rescheduled: true, cancellation: { created_at: '2026-11-28T08:00:00Z' } }, cfg);
+    expect(resched.signals.map((s) => s.typeKey)).toEqual(['meeting_booked']);
+    const noShow = mapInvitee(ev, { ...inv, no_show: { created_at: '2026-12-03T10:00:00Z' } }, cfg);
+    expect(noShow.meeting.noShow).toBe(true);
+    expect(noShow.signals.map((s) => s.typeKey)).toContain('meeting_no_show');
+  });
+  it('verifies the webhook signature (HMAC-SHA256 of « t.body ») with a 3-minute tolerance', () => {
+    const body = '{"event":"invitee.created"}';
+    const t = 1_795_000_000;
+    const sig = createHmac('sha256', 'secret-key').update(`${t}.${body}`).digest('hex');
+    expect(verifyCalendlySignature(`t=${t},v1=${sig}`, body, 'secret-key', t * 1000)).toBe(true);
+    expect(verifyCalendlySignature(`t=${t},v1=${sig}`, body + ' ', 'secret-key', t * 1000)).toBe(false);
+    expect(verifyCalendlySignature(`t=${t},v1=${sig}`, body, 'other-key', t * 1000)).toBe(false);
+    expect(verifyCalendlySignature(`t=${t},v1=${sig}`, body, 'secret-key', (t + 600) * 1000)).toBe(false);
+    expect(verifyCalendlySignature(undefined, body, 'secret-key', t * 1000)).toBe(false);
+  });
+  it('reads only GET endpoints, falls back to the user scope, and skips unchanged events', async () => {
+    const calls: string[] = [];
+    const f = (async (url: string | URL, init?: RequestInit) => {
+      const u = String(url);
+      calls.push(`${init?.method ?? 'GET'} ${u}`);
+      if (u.endsWith('/users/me')) return jsonResponse({ resource: { uri: 'https://api.calendly.com/users/U1', name: 'Pharmagreen', current_organization: 'https://api.calendly.com/organizations/O1' } });
+      if (u.includes('/scheduled_events?organization=')) return new Response('forbidden', { status: 403 });
+      if (u.includes('/scheduled_events?user=')) return jsonResponse({ collection: [{ ...ev, start_time: '2025-01-01T09:00:00Z', updated_at: '2025-01-01T00:00:00Z' }, { ...ev, uri: 'https://api.calendly.com/scheduled_events/EV2', start_time: '2025-02-01T09:00:00Z', updated_at: 'x' }], pagination: { next_page_token: null } });
+      if (u.includes('/scheduled_events/EV2/invitees')) return jsonResponse({ collection: [{ ...inv, uri: 'https://api.calendly.com/scheduled_events/EV2/invitees/IN2' }], pagination: { next_page_token: null } });
+      return new Response('', { status: 404 });
+    }) as typeof fetch;
+    const out = await adapterFor('calendly')!.run({ secrets: { token: 't' }, config: {}, cursor: { events: { [ev.uri]: '2025-01-01T00:00:00Z' } }, fetch: f });
+    expect(calls.every((c) => c.startsWith('GET '))).toBe(true);
+    expect(calls.some((c) => c.includes('/EV1/invitees'))).toBe(false); // unchanged → not re-read
+    expect(out.meetings).toHaveLength(1);
+    expect(out.meetingFreezeDays).toBe(30);
+    expect(out.notes.join(' ')).toContain('non administrateur');
+    expect(out.nextCursor).toEqual({ events: { [ev.uri]: '2025-01-01T00:00:00Z', 'https://api.calendly.com/scheduled_events/EV2': 'x' } });
   });
 });

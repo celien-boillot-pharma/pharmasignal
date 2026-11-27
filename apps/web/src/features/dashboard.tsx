@@ -3,6 +3,7 @@ import { Link, useNavigate } from '@tanstack/react-router';
 import { Flame, Radio, Send, Snowflake, SunMedium } from 'lucide-react';
 import { CartesianGrid, ReferenceArea, ResponsiveContainer, Scatter, ScatterChart, Tooltip as RTooltip, XAxis, YAxis, ZAxis } from 'recharts';
 import { Card, ErrorState, PageHeader, Skeleton } from '@/components/ui';
+import { MeetingsCard } from '@/features/meetings';
 import { api } from '@/lib/api';
 import type { Dashboard as DashboardData, Temperature } from '@/lib/types';
 import { fmtAgo, pct } from '@/lib/utils';
@@ -141,14 +142,15 @@ export function DashboardPage() {
         </Card>
       </div>
 
-      <Card className="mt-4" title="Derniers signaux" action={<Link to="/signaux" className="text-xs text-brand hover:underline">Tout voir</Link>}>
+      <div className="mt-4 grid gap-4 lg:grid-cols-3">
+      <Card className="lg:col-span-2" title="Derniers signaux" action={<Link to="/signaux" className="text-xs text-brand hover:underline">Tout voir</Link>}>
         <ul className="divide-y divide-border">
           {d
             ? d.feed.slice(0, 12).map((f) => (
                 <li key={f.id}>
                   <Link to="/officines/$id" params={{ id: f.organizationId }} className="flex items-center gap-3 px-4 py-2 hover:bg-panel-2">
                     <span className="size-1.5 rounded-full bg-brand" />
-                    <span className="w-56 truncate font-medium">{f.organizationName}</span>
+                    <span className="w-48 truncate font-medium">{f.organizationName}</span>
                     <span className="flex-1 truncate text-muted">{f.label}</span>
                     <span className="hidden text-xs text-muted sm:inline">{f.source}</span>
                     <span className="w-24 text-right text-xs text-muted">{fmtAgo(f.occurredAt)}</span>
@@ -162,6 +164,8 @@ export function DashboardPage() {
               ))}
         </ul>
       </Card>
+      <MeetingsCard />
+      </div>
     </>
   );
 }

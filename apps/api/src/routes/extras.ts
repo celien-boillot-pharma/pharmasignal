@@ -8,6 +8,7 @@ import {
   recomputeScores,
   getActiveConfig,
   identityMatches,
+  meetings,
   organizations,
   pushBatches,
   runSuppressionRule,
@@ -176,6 +177,9 @@ export const extraRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app, { en
         if (email) {
           const [known] = await app.db.select({ id: contacts.id }).from(contacts).where(and(eq(contacts.organizationId, orgId), sql`lower(${contacts.email}) = ${email}`));
           if (!known) await app.db.insert(contacts).values({ organizationId: orgId, email, emailStatus: 'unknown', role: 'autre', isDecisionMaker: false });
+          // Blacklist entries (simulator sequence, RDV…) and Calendly bookings known only by this email now follow the pharmacy.
+          await app.db.update(suppressionEntries).set({ organizationId: orgId }).where(and(isNull(suppressionEntries.organizationId), sql`lower(${suppressionEntries.email}) = ${email}`));
+          await app.db.update(meetings).set({ organizationId: orgId }).where(and(isNull(meetings.organizationId), sql`lower(${meetings.inviteeEmail}) = ${email}`));
         }
         if (signalCreated) await recomputeScores(app.db, new Date(), [orgId]);
       }

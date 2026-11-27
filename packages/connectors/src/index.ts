@@ -1,5 +1,6 @@
 import { airtableAdapter } from './airtable.js';
 import { brevoAdapter } from './brevo.js';
+import { calendlyAdapter } from './calendly.js';
 import { finessAdapter } from './finess.js';
 import { hubspotAdapter } from './hubspot.js';
 import { lemlistAdapter } from './lemlist.js';
@@ -15,6 +16,7 @@ export { discoverHubspot, withDefaultMappings } from './hubspot.js';
 export { classifyTool, listMcpTools, resultJson } from './mcp.js';
 export { mapRppsRow, rppsUrl } from './rpps.js';
 export { groupForms, mapSubmission } from './webflow.js';
+export { mapInvitee, verifyCalendlySignature, type CalInvitee } from './calendly.js';
 export { listLemlistCampaigns, type LemlistCampaign } from './lemlist.js';
 // NOTE: the lemlist write client is intentionally NOT exported here: import '@pg/connectors/push' explicitly.
 
@@ -23,6 +25,6 @@ export function adapterFor(key: string): ConnectorAdapter | null {
   if (key.startsWith('mcp_')) return mcpAdapter;
   if (key.startsWith('airtable_')) return airtableAdapter;
   return (
-    ({ finess: finessAdapter, hubspot: hubspotAdapter, airtable: airtableAdapter, rpps: rppsAdapter, webflow: webflowAdapter, brevo: brevoAdapter, lemlist: lemlistAdapter } as Record<string, ConnectorAdapter>)[key] ?? null
+    ({ finess: finessAdapter, hubspot: hubspotAdapter, airtable: airtableAdapter, rpps: rppsAdapter, webflow: webflowAdapter, brevo: brevoAdapter, calendly: calendlyAdapter, lemlist: lemlistAdapter } as Record<string, ConnectorAdapter>)[key] ?? null
   );
 }

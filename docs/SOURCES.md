@@ -659,6 +659,7 @@
 ---
 
 ### Brevo
+- **Séquence de relance du simulateur (lue le 27/11/2026, automation n°5 « Simulateur – relance (3 emails) »)** : déclenchée par l'ajout à la liste 30 ; email 1 à +10 min, email 2 à +2 j, email 3 à +5 j, soit **7 j 10 min**. L'outil applique une blacklist absolue `sequence_simulateur` pendant 8 j (réglable dans Connecteurs → Brevo). L'API publique ne dit pas où en est un contact dans l'automation : la durée est donc calculée depuis la soumission (Webflow) ou l'entrée dans la liste (Brevo). Si l'automation change, ajuster la durée.
 - **Statut** : ⚠️ partiel. Auth, contacts, événements transactionnels, statistiques par contact, webhooks et rate limits sont confirmés. La sécurisation des webhooks, les retries, le suivi des emails d'automation et le plan requis pour l'API ne sont pas documentés clairement.
 - **Doc officielle** :
   - Authentification par clé API : https://developers.brevo.com/docs/api-key-authentication
@@ -836,6 +837,13 @@
   - Rattrapage quotidien par `GET /scheduled_events` sur une fenêtre glissante.
   - Rapprocher les données par l'email de l'invité.
   - N'utiliser `scheduled_events:write` (no-show) que derrière le flag.
+- **Implémentation (2026-11-27, ADR 0008)** :
+  - Adaptateur `packages/connectors/src/calendly.ts`, **lecture seule** (GET uniquement) : `GET /users/me`, `GET /scheduled_events` (portée organisation, repli sur l'utilisateur si le jeton n'est pas admin), `GET /scheduled_events/{uuid}/invitees`, et `GET /event_types` pour l'écran de configuration (facultatif).
+  - Relu **toutes les 5 minutes** sur une fenêtre `min_start_time` = J-90. Les invités ne sont relus que si l'événement est nouveau, si son `updated_at` a changé, ou s'il a lieu à ± 3 jours (le no-show est marqué après le RDV). Cela économise le quota Free (50 req/min).
+  - Webhook `POST /api/webhooks/calendly` : signature vérifiée sur le **corps brut** (HMAC-SHA256, tolérance 3 min). Il ne fait que déclencher la même relecture : la charge utile n'est ni stockée ni utilisée.
+  - Données conservées : nom et email de l'invité, téléphone et nom de pharmacie (questions personnalisées), créneau, statut, no-show, UTM. **Les réponses libres ne sont jamais copiées.**
+  - Effets : table `meetings` → écran « Rendez-vous », blacklist `rdv_planifie` (jusqu'à RDV + 30 j, retirée si annulé), signaux `meeting_booked`, `meeting_canceled` (sauf reprogrammation) et `meeting_no_show`.
+  - Comptes vus le 27/11/2026 (via le connecteur Calendly de Claude, en lecture) : 2 types de RDV actifs, « Donateur - Prise de RDV » et « Equipe - Prise de RDV Donateur », avec les questions « Numéro de téléphone » et « Quel est le nom de votre pharmacie ? ».
 
 ---
 

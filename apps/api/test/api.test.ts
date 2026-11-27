@@ -2,7 +2,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq, inArray, like } from 'drizzle-orm';
 import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
-import { connectors, createDb, credentials, users, type Db } from '@pg/db';
+import { connectors, contacts, createDb, credentials, pushItems, suppressionEntries, users, type Db } from '@pg/db';
+import { createHmac } from 'node:crypto';
+import { meetingChannel } from '../src/routes/meetings.js';
 import { DEFAULT_SCORING_CONFIG } from '@pg/shared';
 import { buildApp } from '../src/app.js';
 import { decryptSecret, encryptSecret } from '../src/crypto.js';
@@ -61,7 +63,7 @@ describe.skipIf(!hasDb)('API (integration, local dev DB)', () => {
   afterAll(async () => {
     // Users referenced by the immutable audit log cannot be deleted: deactivate test accounts instead.
     await db.update(users).set({ isActive: false }).where(like(users.email, `%${RUN}%`));
-    await db.delete(credentials).where(inArray(credentials.key, ['hubspot:token']));
+    await db.delete(credentials).where(inArray(credentials.key, ['hubspot:token', 'calendly:webhookSigningKey']));
     await db.update(connectors).set({ lastTestOk: null, lastTestMessage: null, enabled: false }).where(eq(connectors.key, 'hubspot'));
     await db.delete(connectors).where(like(connectors.key, `mcp_test_${RUN}%`));
     await app.close();
@@ -270,6 +272,19 @@ describe.skipIf(!hasDb)('API (integration, local dev DB)', () => {
     const edit = await app.inject({ method: 'PATCH', url: `/api/push-items/${item.id}`, headers: h, payload: { variables: { icebreaker: 'Bonjour, une question rapide.' } } });
     expect(edit.statusCode).toBe(200);
 
+    // Hard block (ADR 0008): during the simulator sequence, a contact can be excluded but never re-included by hand.
+    const other = detail.items.find((i: { excluded: boolean; id: string }) => !i.excluded && i.id !== item.id);
+    if (other) {
+      const [pi] = await db.select({ contactId: pushItems.contactId }).from(pushItems).where(eq(pushItems.id, other.id));
+      const [ct] = await db.select({ orgId: contacts.organizationId }).from(contacts).where(eq(contacts.id, pi!.contactId!));
+      const [seq] = await db.insert(suppressionEntries).values({ listKey: 'sequence_simulateur', organizationId: ct!.orgId, reason: 'test', source: `test_${RUN}`, expiresAt: new Date(Date.now() + 86_400_000) }).returning();
+      expect((await app.inject({ method: 'PATCH', url: `/api/push-items/${other.id}`, headers: h, payload: { excluded: true } })).statusCode).toBe(200);
+      const back = await app.inject({ method: 'PATCH', url: `/api/push-items/${other.id}`, headers: h, payload: { excluded: false } });
+      expect(back.statusCode).toBe(409);
+      expect(back.json().error).toBe('hard_block');
+      await db.delete(suppressionEntries).where(eq(suppressionEntries.id, seq!.id));
+    }
+
     expect((await app.inject({ method: 'POST', url: `/api/push-batches/${batchId}/approve`, headers: h })).statusCode).toBe(200);
     // Locked after approval.
     expect((await app.inject({ method: 'PATCH', url: `/api/push-items/${item.id}`, headers: h, payload: { excluded: true } })).statusCode).toBe(409);
@@ -301,5 +316,43 @@ describe.skipIf(!hasDb)('API (integration, local dev DB)', () => {
     });
     expect(res.statusCode).toBe(200);
     expect(res.json().count).toBeGreaterThanOrEqual(0);
+  });
+
+  it('accepts only correctly signed Calendly webhooks, and never needs a session', async () => {
+    const body = JSON.stringify({ event: 'invitee.created', payload: { email: 'x@y.test' } });
+    const post = (headers: Record<string, string>) => app.inject({ method: 'POST', url: '/api/webhooks/calendly', headers: { 'content-type': 'application/json', ...headers }, payload: body });
+    await db.delete(credentials).where(eq(credentials.key, 'calendly:webhookSigningKey'));
+    expect((await post({})).statusCode).toBe(503); // not configured
+    const key = `whsec-${RUN}`;
+    const enc = encryptSecret(key, env.MASTER_KEY, env.MASTER_KEY_ID);
+    await db.insert(credentials).values({ key: 'calendly:webhookSigningKey', ...enc });
+    expect((await post({ 'calendly-webhook-signature': 't=1,v1=00' })).statusCode).toBe(401);
+    const t = Math.floor(Date.now() / 1000);
+    const v1 = createHmac('sha256', key).update(`${t}.${body}`).digest('hex');
+    const ok = await post({ 'calendly-webhook-signature': `t=${t},v1=${v1}` });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().queued).toBe(false); // connector disabled in tests: nothing enqueued
+  });
+
+  it('lists meetings for any signed-in role, not for anonymous users', async () => {
+    expect((await app.inject({ method: 'GET', url: '/api/meetings' })).statusCode).toBe(401);
+    const res = await app.inject({ method: 'GET', url: '/api/meetings?view=upcoming', headers: { cookie: admin.cookie } });
+    expect(res.statusCode).toBe(200);
+    expect(Array.isArray(res.json().items)).toBe(true);
+    expect((await app.inject({ method: 'GET', url: '/api/meetings/summary', headers: { cookie: admin.cookie } })).statusCode).toBe(200);
+  });
+});
+
+describe('meeting channel (CRM rules)', () => {
+  const none = { simulatorBefore: false, contactFormBefore: false, inLemlistSequence: false, utm: {} };
+  it('keeps simulator and website leads inbound even if they were in a lemlist sequence', () => {
+    expect(meetingChannel({ ...none, simulatorBefore: true, inLemlistSequence: true })).toBe('inbound_simulateur');
+    expect(meetingChannel({ ...none, contactFormBefore: true, utm: { utm_source: 'lemlist' } })).toBe('inbound_site');
+  });
+  it('marks lemlist leads outbound, UTM campaigns, and the rest direct', () => {
+    expect(meetingChannel({ ...none, inLemlistSequence: true })).toBe('outbound');
+    expect(meetingChannel({ ...none, utm: { utm_source: 'lemlist' } })).toBe('outbound');
+    expect(meetingChannel({ ...none, utm: { utm_campaign: 'groupement-alpha' } })).toBe('groupement');
+    expect(meetingChannel(none)).toBe('direct');
   });
 });

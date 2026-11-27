@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, like, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, like, or, sql } from 'drizzle-orm';
 import { adapterFor, type ConnectorContext, type SyncOutput } from '@pg/connectors';
 import type { Db } from './index.js';
 import { decryptSecret } from './crypto.js';
@@ -6,7 +6,8 @@ import { activeSuppression } from './dsl-compiler.js';
 import { recomputeScores } from './scoring-service.js';
 import { refreshList } from './lists-service.js';
 import { runEnabledRules } from './rules-service.js';
-import { connectors, contacts, credentials, fieldProvenance, identityMatches, lists, organizations, signals, suppressionEntries, suppressionLists, syncRuns } from './schema.js';
+import { connectors, contacts, credentials, fieldProvenance, identityMatches, lists, meetings, organizations, signals, suppressionEntries, suppressionLists, syncRuns } from './schema.js';
+import { closeSimulatorSequences, rebuildMeetingFreeze } from './inbound-service.js';
 
 /**
  * Sync engine: runs a READ-ONLY connector and applies its output to the platform DB.
@@ -31,7 +32,14 @@ export async function connectorContext(db: Db, key: string, masterKey: string): 
   return { label: row.label, secrets, config: row.config ?? {} };
 }
 
+/** Last 9 digits of a French phone number (« 06 12 34 56 78 », « +33 6 12… » → « 612345678 »). */
+export const phoneKey = (p: string | null | undefined): string | null => {
+  const d = (p ?? '').replace(/\D/g, '');
+  return d.length >= 9 ? d.slice(-9) : null;
+};
+
 export interface ApplyStats {
+  meetingsUpserted: number;
   contactsCreated: number;
   contactsUpdated: number;
   signalsCreated: number;
@@ -47,7 +55,7 @@ export interface ApplyStats {
 }
 
 export async function applySyncOutput(db: Db, source: string, out: SyncOutput, now = new Date()): Promise<ApplyStats> {
-  const stats: ApplyStats = { contactsCreated: 0, contactsUpdated: 0, signalsCreated: 0, pendingReview: 0, organizationsCreated: 0, organizationsUpdated: 0, closed: 0, linked: 0, suppressionsAdded: 0, removed: 0, unmatched: 0, unmatchedSample: [] };
+  const stats: ApplyStats = { meetingsUpserted: 0, contactsCreated: 0, contactsUpdated: 0, signalsCreated: 0, pendingReview: 0, organizationsCreated: 0, organizationsUpdated: 0, closed: 0, linked: 0, suppressionsAdded: 0, removed: 0, unmatched: 0, unmatchedSample: [] };
 
   // 1. Organizations (referential, e.g. FINESS) — upsert by FINESS ET.
   if (out.organizations.length) {
@@ -143,7 +151,9 @@ export async function applySyncOutput(db: Db, source: string, out: SyncOutput, n
   const idFacts: Array<{ finess?: string | null; siret?: string | null }> = [...out.suppressions, ...out.links, ...out.signals, ...out.contacts];
   const finessSet = [...new Set(idFacts.map((f) => f.finess).filter(Boolean) as string[])];
   const siretSet = [...new Set(idFacts.map((f) => f.siret).filter(Boolean) as string[])];
-  const emailSet = [...new Set([...out.suppressions, ...out.signals].map((f) => f.email?.toLowerCase()).filter(Boolean) as string[])];
+  const meetingFacts = out.meetings ?? [];
+  const emailSet = [...new Set([...out.suppressions, ...out.signals, ...meetingFacts].map((f) => f.email?.toLowerCase()).filter(Boolean) as string[])];
+  const phoneSet = [...new Set([...out.suppressions, ...out.signals, ...meetingFacts].map((f) => phoneKey(f.phone)).filter(Boolean) as string[])];
   const hsSet = [...new Set(out.suppressions.map((f) => f.hubspotCompanyId).filter(Boolean) as string[])];
   const byFiness = new Map<string, string>();
   const bySiret = new Map<string, string>();
@@ -169,12 +179,53 @@ export async function applySyncOutput(db: Db, source: string, out: SyncOutput, n
     for (const r of await db.select({ id: contacts.organizationId, e: contacts.email }).from(contacts).where(and(inArray(sql`lower(${contacts.email})`, part), isNull(contacts.deletedAt)))) if (r.e) byEmail.set(r.e.toLowerCase(), r.id);
     for (const r of await db.select({ id: organizations.id, e: organizations.emailGeneric }).from(organizations).where(and(inArray(sql`lower(${organizations.emailGeneric})`, part), isNull(organizations.deletedAt)))) if (r.e && !byEmail.has(r.e.toLowerCase())) byEmail.set(r.e.toLowerCase(), r.id);
   }
-  const resolve = (f: { finess?: string | null; siret?: string | null; hubspotCompanyId?: string | null; email?: string | null }): string | null =>
+  // Phone → organization (ADR 0002, step 4): pharmacy phone, then a contact's phone. Ambiguous numbers are ignored.
+  const byPhone = new Map<string, string | null>();
+  const digits = (col: typeof organizations.phone | typeof contacts.phone) => sql<string>`right(regexp_replace(${col}, '[^0-9]', '', 'g'), 9)`;
+  for (const part of chunk(phoneSet, 2000)) {
+    const rows = [
+      ...(await db.select({ id: organizations.id, k: digits(organizations.phone) }).from(organizations).where(and(inArray(digits(organizations.phone), part), isNull(organizations.deletedAt)))),
+      ...(await db.select({ id: contacts.organizationId, k: digits(contacts.phone) }).from(contacts).where(and(inArray(digits(contacts.phone), part), isNull(contacts.deletedAt)))),
+    ];
+    for (const r of rows) byPhone.set(r.k, byPhone.has(r.k) && byPhone.get(r.k) !== r.id ? null : r.id);
+  }
+  const resolve = (f: { finess?: string | null; siret?: string | null; hubspotCompanyId?: string | null; email?: string | null; phone?: string | null }): string | null =>
     (f.finess && byFiness.get(f.finess)) ||
     (f.siret && (f.siret.length === 14 ? bySiret.get(f.siret) : bySiren.get(f.siret))) ||
     (f.hubspotCompanyId && byHs.get(f.hubspotCompanyId)) ||
     (f.email && byEmail.get(f.email.toLowerCase())) ||
+    (phoneKey(f.phone) && byPhone.get(phoneKey(f.phone)!)) ||
     null;
+
+  // 2a. Meetings (Calendly) — upsert by booking id; a previously reviewed attachment is kept if nothing matches now.
+  for (const m of meetingFacts) {
+    const orgId = resolve(m);
+    const row = {
+      source,
+      externalId: m.externalId,
+      eventUri: m.eventUri,
+      eventName: m.eventName,
+      hostName: m.hostName,
+      startTime: new Date(m.startTime),
+      endTime: m.endTime ? new Date(m.endTime) : null,
+      status: m.status,
+      noShow: m.noShow,
+      rescheduled: m.rescheduled,
+      inviteeName: m.inviteeName,
+      inviteeEmail: m.email,
+      inviteePhone: m.phone,
+      pharmacyName: m.pharmacyName,
+      bookedAt: new Date(m.bookedAt),
+      canceledAt: m.canceledAt ? new Date(m.canceledAt) : null,
+      canceledBy: m.canceledBy,
+      utm: m.utm,
+    };
+    await db
+      .insert(meetings)
+      .values({ ...row, organizationId: orgId })
+      .onConflictDoUpdate({ target: [meetings.source, meetings.externalId], set: { ...row, organizationId: sql`coalesce(${orgId}::uuid, ${meetings.organizationId})`, updatedAt: now } });
+    stats.meetingsUpserted += 1;
+  }
 
   // 2b. Contacts (RPPS titulaires) — upsert by RPPS within the organization.
   if (out.contacts.length) {
@@ -236,6 +287,7 @@ export async function applySyncOutput(db: Db, source: string, out: SyncOutput, n
       stats.signalsCreated += r.length;
       continue;
     }
+    if (f.reviewIfUnmatched === false) continue;
     const [exists] = await db.select({ id: identityMatches.id }).from(identityMatches).where(and(eq(identityMatches.source, source), eq(identityMatches.externalId, f.dedupKey))).limit(1);
     if (exists) continue;
     await db.insert(identityMatches).values({
@@ -323,7 +375,13 @@ export async function applySyncOutput(db: Db, source: string, out: SyncOutput, n
   for (const part of chunk(additive, 500)) {
     const keys = part.map((a) => a.externalRef);
     const already = new Set(
-      (await db.select({ ref: suppressionEntries.externalRef }).from(suppressionEntries).where(and(eq(suppressionEntries.source, source), inArray(suppressionEntries.externalRef, keys), activeSuppression))).map((r) => r.ref),
+      (
+        await db
+          .select({ ref: suppressionEntries.externalRef })
+          .from(suppressionEntries)
+          // A simulator sequence seen by both Webflow and Brevo is one entry (same externalRef), whichever source wrote it.
+          .where(and(or(eq(suppressionEntries.source, source), like(suppressionEntries.externalRef, 'simulator-sequence:%')), inArray(suppressionEntries.externalRef, keys), activeSuppression))
+      ).map((r) => r.ref),
     );
     const toInsert = part.filter((a) => !already.has(a.externalRef));
     if (toInsert.length) {
@@ -341,6 +399,15 @@ export async function applySyncOutput(db: Db, source: string, out: SyncOutput, n
       stats.suppressionsAdded += toInsert.length;
     }
   }
+
+  // 6. « RDV planifié » rebuilt from the meetings table (bookings of this source), then end of simulator sequences.
+  if (out.meetingFreezeDays !== undefined) {
+    const r = await rebuildMeetingFreeze(db, source, out.meetingFreezeDays, now);
+    stats.suppressionsAdded += r.added;
+    stats.removed += r.removed;
+  }
+  const ended = await closeSimulatorSequences(db, now);
+  stats.signalsCreated += ended.signals;
   return stats;
 }
 
@@ -354,10 +421,14 @@ export async function runConnectorSync(db: Db, key: string, opts: { masterKey: s
     const out = await adapter.run({ ...ctx, cursor: (row?.cursor as Record<string, unknown> | null) ?? null, log: opts.log });
     const stats = await applySyncOutput(db, key, out);
     if (out.nextCursor !== undefined) await db.update(connectors).set({ cursor: out.nextCursor }).where(eq(connectors.key, key));
-    // Downstream: internal rules, scores, every-run lists.
-    await runEnabledRules(db);
-    await recomputeScores(db);
-    for (const l of await db.select({ id: lists.id }).from(lists).where(and(isNull(lists.deletedAt), eq(lists.refresh, 'every_run')))) await refreshList(db, l.id);
+    // Downstream: internal rules, scores, every-run lists. A high-frequency run (Calendly, every 5 min) that changed
+    // nothing skips this heavy part: the next regular cycle does it anyway.
+    const changed = stats.meetingsUpserted + stats.signalsCreated + stats.suppressionsAdded + stats.removed + stats.organizationsCreated + stats.organizationsUpdated + stats.contactsCreated > 0;
+    if (changed || key !== 'calendly') {
+      await runEnabledRules(db);
+      await recomputeScores(db);
+      for (const l of await db.select({ id: lists.id }).from(lists).where(and(isNull(lists.deletedAt), eq(lists.refresh, 'every_run')))) await refreshList(db, l.id);
+    }
     await db
       .update(syncRuns)
       .set({
@@ -378,6 +449,7 @@ export async function runConnectorSync(db: Db, key: string, opts: { masterKey: s
           contactsCreated: stats.contactsCreated,
           signalsCreated: stats.signalsCreated,
           pendingReview: stats.pendingReview,
+          meetings: stats.meetingsUpserted,
         },
       })
       .where(eq(syncRuns.id, run!.id));

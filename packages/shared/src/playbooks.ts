@@ -49,6 +49,17 @@ export const PLAYBOOKS: readonly Playbook[] = [
     definition: def(all(sig('simulator_completed', 30)), { excludeSuppressed: false }),
   },
   {
+    key: 'simulator_sequence_ended',
+    name: 'Fin de relance simulateur → à rappeler',
+    description: 'Les 3 emails Brevo sont partis, pas de RDV : c’est le moment d’appeler (14 derniers jours).',
+    angle: 'Reprendre le montant simulé, proposer un créneau de 30 minutes.',
+    channelWarning: 'Leads inbound : à traiter par appel, jamais via une campagne lemlist (règle CRM).',
+    definition: def(
+      all(sig('simulator_sequence_ended', 14), { kind: 'rule', id: id(), field: 'suppression_list', operator: 'not_in', value: ['clients_actifs', 'rdv_planifie', 'en_cours_commercial', 'pas_interesse', 'optout'] }),
+      { excludeSuppressed: false, requireContact: false },
+    ),
+  },
+  {
     key: 'openings',
     name: 'Ouvertures et créations d’officines (< 90 j)',
     description: 'Nouvelles officines détectées dans le FINESS ou le BODACC.',

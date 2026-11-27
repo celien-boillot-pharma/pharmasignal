@@ -11,6 +11,7 @@ import { ConnectorsPage } from '@/features/connectors';
 import { IdentityReviewPage } from '@/features/identity';
 import { ListDetailPage, ListsPage } from '@/features/lists';
 import { MapPage } from '@/features/map';
+import { MeetingsPage } from '@/features/meetings';
 import { PushesPage, PushReviewPage } from '@/features/pushes';
 import { AuthGate, useAuth } from '@/features/auth';
 import { DashboardPage } from '@/features/dashboard';
@@ -83,6 +84,7 @@ const routeTree = rootRoute.addChildren([
   orgsRoute,
   orgRoute,
   route('/signaux', SignalsPage),
+  route('/rendez-vous', MeetingsPage),
   route('/scoring', ScoringPage),
   route('/blacklists', SuppressionPage),
   route('/connecteurs', ConnectorsPage),

@@ -19,6 +19,7 @@ import {
   contacts,
   createDb,
   DEFAULT_CONNECTOR_CONFIGS,
+  ADDED_SUPPRESSION_LISTS,
   identityMatches,
   lists,
   refreshList,
@@ -163,7 +164,7 @@ async function main(): Promise<void> {
   const now = new Date();
   const dayMs = 86_400_000;
 
-  await db.execute(sql`truncate table score_history, scores, signals, suppression_entries, suppression_rules,
+  await db.execute(sql`truncate table meetings, score_history, scores, signals, suppression_entries, suppression_rules,
     suppression_lists, contacts, field_provenance, list_memberships, identity_matches, push_items, push_batches, lists, organizations,
     scoring_configs, sessions, audit_log, connectors, credentials, system_state, sync_runs, users restart identity cascade`);
 
@@ -186,7 +187,7 @@ async function main(): Promise<void> {
   };
   await db.insert(scoringConfigs).values({ version: 1, config, active: true, note: 'Configuration initiale (CLAUDE.md §7)', createdBy: admin?.id, activatedAt: now });
 
-  await db.insert(suppressionLists).values(SUPPRESSION_LISTS.map((l) => ({ ...l })));
+  await db.insert(suppressionLists).values([...SUPPRESSION_LISTS, ...ADDED_SUPPRESSION_LISTS].map((l) => ({ ...l })));
   await db.insert(connectors).values(
     CONNECTOR_CATALOG.map((c) => ({
       key: c.key,

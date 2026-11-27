@@ -1,7 +1,7 @@
-import { and, eq, sql } from 'drizzle-orm';
-import { CONNECTOR_CATALOG } from '@pg/shared';
+import { and, desc, eq, sql } from 'drizzle-orm';
+import { CONNECTOR_CATALOG, DEFAULT_SCORING_CONFIG, scoringConfigSchema } from '@pg/shared';
 import type { Db } from './index.js';
-import { connectors, credentials } from './schema.js';
+import { auditLog, connectors, credentials, scoringConfigs, suppressionLists } from './schema.js';
 
 // Default read-only configs. IDs are not secrets; tokens are entered in the UI (encrypted).
 export const DEFAULT_CONNECTOR_CONFIGS: Record<string, Record<string, unknown>> = {
@@ -60,13 +60,54 @@ export async function ensureCatalogConnectors(db: Db): Promise<string[]> {
       const [cred] = await db.select({ key: credentials.key }).from(credentials).where(eq(credentials.key, 'airtable:token'));
       retarget = !cred;
     }
-    if (row.mode !== mode || ((emptyCfg || retarget) && Object.keys(defaults).length)) {
+    // A connector that just became available (planned → available) gets its real default frequency.
+    const newlyLive = row.mode === 'mock' && mode === 'live' && !row.enabled && row.scheduleCron !== c.defaultCron;
+    if (row.mode !== mode || newlyLive || ((emptyCfg || retarget) && Object.keys(defaults).length)) {
       await db
         .update(connectors)
-        .set({ mode, label: row.label === c.label ? row.label : c.label, ...((emptyCfg || retarget) && Object.keys(defaults).length ? { config: defaults } : {}) })
+        .set({ mode, label: row.label === c.label ? row.label : c.label, ...(newlyLive ? { scheduleCron: c.defaultCron } : {}), ...((emptyCfg || retarget) && Object.keys(defaults).length ? { config: defaults } : {}) })
         .where(and(eq(connectors.key, c.key), sql`true`));
       changed.push(c.key);
     }
   }
   return changed;
+}
+
+/** Blacklists added after the initial seed (created at startup if missing, never modified). */
+export const ADDED_SUPPRESSION_LISTS = [
+  {
+    key: 'sequence_simulateur',
+    label: 'Séquence simulateur en cours',
+    scope: 'email' as const,
+    defaultTtlDays: 8,
+    isPermanent: false,
+    description: 'Relance Brevo du simulateur (3 emails sur 7 jours) en cours : AUCUN email ni séquence. Blocage absolu, non contournable.',
+  },
+];
+
+/**
+ * Idempotent: creates missing blacklists, and adds signal types introduced by an upgrade to the scoring
+ * configuration as a NEW version (audited, existing weights untouched), so scores stay explainable.
+ */
+export async function ensureReferenceData(db: Db): Promise<{ lists: string[]; signalTypes: string[] }> {
+  const lists: string[] = [];
+  for (const l of ADDED_SUPPRESSION_LISTS) {
+    const r = await db.insert(suppressionLists).values(l).onConflictDoNothing().returning({ key: suppressionLists.key });
+    if (r.length) lists.push(l.key);
+  }
+  const [active] = await db.select().from(scoringConfigs).where(eq(scoringConfigs.active, true)).limit(1);
+  if (!active) return { lists, signalTypes: [] };
+  const cfg = scoringConfigSchema.parse(active.config);
+  const known = new Set(cfg.signalTypes.map((t) => t.key));
+  const missing = DEFAULT_SCORING_CONFIG.signalTypes.filter((t) => !known.has(t.key));
+  if (!missing.length) return { lists, signalTypes: [] };
+  const [last] = await db.select({ v: scoringConfigs.version }).from(scoringConfigs).orderBy(desc(scoringConfigs.version)).limit(1);
+  const version = (last?.v ?? 0) + 1;
+  const next = { ...cfg, version, signalTypes: [...cfg.signalTypes, ...missing] };
+  await db.transaction(async (tx) => {
+    await tx.update(scoringConfigs).set({ active: false }).where(eq(scoringConfigs.active, true));
+    await tx.insert(scoringConfigs).values({ version, config: next, active: true, note: `Mise à jour : nouveaux types de signaux (${missing.map((t) => t.label).join(', ')})`, activatedAt: new Date() });
+    await tx.insert(auditLog).values({ actorId: null, action: 'scoring.add_signal_types', entity: 'scoring_config', entityId: String(version), before: { version: active.version }, after: { version, added: missing.map((t) => t.key) } });
+  });
+  return { lists, signalTypes: missing.map((t) => t.key) };
 }

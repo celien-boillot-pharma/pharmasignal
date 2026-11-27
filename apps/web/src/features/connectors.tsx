@@ -385,6 +385,7 @@ function MappingTab({ c, admin, onSave }: { c: Connector; admin: boolean; onSave
   if (c.key === 'webflow') return <WebflowMapping c={c} admin={admin} onSave={onSave} />;
   if (c.key === 'brevo') return <BrevoMapping c={c} admin={admin} onSave={onSave} />;
   if (c.key === 'lemlist') return <LemlistInfo c={c} />;
+  if (c.key === 'calendly') return <CalendlyMapping c={c} admin={admin} onSave={onSave} />;
   if (c.key === 'rpps') {
     return (
       <div className="space-y-3 text-[13px]">
@@ -591,11 +592,17 @@ function BrevoMapping({ c, admin, onSave }: { c: Connector; admin: boolean; onSa
   const lists = (c.discovered?.lists as Array<{ id: number; name: string; size: number | null }>) ?? [];
   const [selected, setSelected] = useState<number[]>((c.config.simulatorListIds as number[]) ?? []);
   const [days, setDays] = useState(Number(c.config.inboundExclusionDays ?? 30));
+  const [seqDays, setSeqDays] = useState(Number(c.config.sequenceDays ?? 8));
   const toggle = (id: number) => setSelected(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
   return (
     <div className="space-y-5 text-[13px]">
       <ul className="list-disc space-y-1 pl-5 text-muted">
         <li>Les membres des listes « simulateur » cochées → signal « simulateur terminé » (compté une seule fois avec Webflow le même jour).</li>
+        <li>
+          Pendant la <strong>séquence de relance</strong> (3 emails sur 7 jours), le lead est en blacklist <strong>Séquence simulateur en cours</strong> : aucun email ni séquence ne
+          peut partir, même en ré-incluant le contact à la main. À la fin, sans RDV Calendly, un signal « Relance simulateur terminée sans RDV » apparaît (liste « Fin de relance
+          simulateur → à rappeler »).
+        </li>
         <li>Les contacts désinscrits ou bloqués dans Brevo → blacklist <strong>Désinscrits</strong> (permanente, jamais retirée).</li>
         <li>Les ouvertures et clics des emails d’automation ne sont pas exposés par l’API Brevo.</li>
       </ul>
@@ -614,8 +621,52 @@ function BrevoMapping({ c, admin, onSave }: { c: Connector; admin: boolean; onSa
           </ul>
         </section>
       )}
-      <div><Label>Exclusion lemlist d’un lead inbound (jours)</Label><Input disabled={!admin} type="number" min={1} max={365} className="w-32" value={days} onChange={(e) => setDays(Number(e.target.value))} /></div>
-      {admin && <div className="flex justify-end"><Button variant="primary" onClick={() => onSave({ simulatorListIds: selected, inboundExclusionDays: days })}>Enregistrer</Button></div>}
+      <div className="flex flex-wrap gap-6">
+        <div><Label>Exclusion lemlist d’un lead inbound (jours)</Label><Input disabled={!admin} type="number" min={1} max={365} className="w-32" value={days} onChange={(e) => setDays(Number(e.target.value))} /></div>
+        <div>
+          <Label>Durée de la séquence de relance (jours)</Label>
+          <Input disabled={!admin} type="number" min={1} max={60} className="w-32" value={seqDays} onChange={(e) => setSeqDays(Number(e.target.value))} />
+          <p className="mt-1 text-[11px] text-muted">Automation Brevo actuelle : 10 min + 2 j + 5 j = 7 j, plus 1 j de marge. La même durée s’applique côté Webflow.</p>
+        </div>
+      </div>
+      {admin && <div className="flex justify-end"><Button variant="primary" onClick={() => onSave({ simulatorListIds: selected, inboundExclusionDays: days, sequenceDays: seqDays })}>Enregistrer</Button></div>}
+    </div>
+  );
+}
+
+function CalendlyMapping({ c, admin, onSave }: { c: Connector; admin: boolean; onSave: (cfg: Record<string, unknown>) => void }) {
+  const types = (c.discovered?.eventTypes as Array<{ name: string; questions: string[] }>) ?? [];
+  const [freeze, setFreeze] = useState(Number(c.config.freezeDaysAfter ?? 30));
+  const [pharmacyQ, setPharmacyQ] = useState(String(c.config.pharmacyQuestion ?? 'pharmacie'));
+  const [phoneQ, setPhoneQ] = useState(String(c.config.phoneQuestion ?? 'téléphone'));
+  return (
+    <div className="space-y-5 text-[13px]">
+      <ul className="list-disc space-y-1 pl-5 text-muted">
+        <li>Chaque RDV (pris, annulé, absent) apparaît dans l’écran <strong>Rendez-vous</strong> avec l’officine, la personne, le créneau et le canal (inbound simulateur ou site, outbound lemlist, UTM).</li>
+        <li>Rattachement à l’officine : email, puis téléphone, sinon passage en <strong>Revue d’identité</strong> avec le nom de pharmacie saisi.</li>
+        <li>RDV confirmé → blacklist <strong>RDV planifié</strong> jusqu’à la date du RDV + {freeze} j ; RDV annulé → retiré de la blacklist.</li>
+        <li>Les réponses libres (« tout ce qui pourra être utile… ») ne sont jamais copiées.</li>
+        <li>Relu toutes les 5 minutes. En production, le webhook signé déclenche la relecture en quelques secondes (voir docs/RUNBOOK.md).</li>
+      </ul>
+      {types.length > 0 && (
+        <section>
+          <p className="mb-1 font-semibold">Types de RDV actifs</p>
+          <ul className="divide-y divide-border rounded-md border border-border">
+            {types.map((t) => (
+              <li key={t.name} className="px-3 py-1.5">
+                {t.name}
+                <span className="block text-[11px] text-muted">Questions : {t.questions.join(' · ') || '—'}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <div className="flex flex-wrap gap-4">
+        <div><Label>Gel après le RDV (jours)</Label><Input disabled={!admin} type="number" min={0} max={180} className="w-32" value={freeze} onChange={(e) => setFreeze(Number(e.target.value))} /></div>
+        <div><Label>Question « nom de la pharmacie » contient</Label><Input disabled={!admin} className="w-48" value={pharmacyQ} onChange={(e) => setPharmacyQ(e.target.value)} /></div>
+        <div><Label>Question « téléphone » contient</Label><Input disabled={!admin} className="w-48" value={phoneQ} onChange={(e) => setPhoneQ(e.target.value)} /></div>
+      </div>
+      {admin && <div className="flex justify-end"><Button variant="primary" onClick={() => onSave({ freezeDaysAfter: freeze, pharmacyQuestion: pharmacyQ, phoneQuestion: phoneQ })}>Enregistrer</Button></div>}
     </div>
   );
 }

@@ -4,7 +4,8 @@ import { emptyOutput, type ConnectorAdapter, type ConnectorContext } from './typ
 
 /**
  * Brevo API v3 — READ ONLY (header `api-key`). Docs: developers.brevo.com (contacts, lists, rate limits 10 req/s on /contacts).
- * - Simulator follow-up list membership → signal « simulateur terminé » + inbound lead exclusion (30 d).
+ * - Simulator follow-up list membership → signal « simulateur terminé » + inbound lead exclusion (30 d)
+ *   + hard block « séquence simulateur en cours » for the duration of the Brevo automation (ADR 0008).
  * - emailBlacklisted contacts → `optout` (additive: an opt-out is never removed by a sync).
  * Automation email opens/clicks are NOT exposed by the public API (docs/SOURCES.md, À VÉRIFIER).
  */
@@ -75,6 +76,10 @@ export const brevoAdapter: ConnectorAdapter = {
             dedupKey: `simulator:${email}:${at.slice(0, 10)}`,
           });
           const ageDays = (now - new Date(at).getTime()) / DAY;
+          // Same externalRef as the Webflow submission of the same day → one sequence entry, whichever source sees it first.
+          if (ageDays < cfg.sequenceDays) {
+            out.suppressions.push({ listKey: 'sequence_simulateur', email, reason: 'Séquence de relance simulateur (Brevo) en cours : aucun email ni séquence', externalRef: `simulator-sequence:${email}:${at.slice(0, 10)}`, ttlDays: cfg.sequenceDays - ageDays });
+          }
           if (ageDays < cfg.inboundExclusionDays) {
             out.suppressions.push({ listKey: 'inbound_actif', email, reason: 'Lead inbound (simulateur) : traité par les commerciaux, pas par lemlist', externalRef: `brevo:${c.id}:inbound`, ttlDays: Math.ceil(cfg.inboundExclusionDays - ageDays) });
           }

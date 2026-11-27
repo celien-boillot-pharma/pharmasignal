@@ -35,6 +35,7 @@ const SUPPRESSION_SHORT: Record<string, string> = {
   rdv_planifie: 'RDV',
   en_cours_commercial: 'En cours',
   inbound_actif: 'Inbound',
+  sequence_simulateur: 'Relance simu',
   bounce: 'Bounce',
   procedure_collective: 'Procédure',
   pharmacall: 'Pharmacall',

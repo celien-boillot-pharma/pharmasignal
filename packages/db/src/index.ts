@@ -18,3 +18,4 @@ export * from './crypto.js';
 export * from './rules-service.js';
 export * from './sync-service.js';
 export * from './catalog-service.js';
+export * from './inbound-service.js';
