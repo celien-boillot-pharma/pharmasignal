@@ -8,20 +8,16 @@ import {
   connectorContext,
   connectors,
   contacts,
-  getActiveConfig,
   listMemberships,
   lists,
-  organizations,
+  preparePushBatch,
   pushBatches,
   pushItems,
   refreshList,
-  scores,
-  signals,
   suppressionEntries,
-  targetContacts,
   users,
 } from '@pg/db';
-import { buildVariables, HARD_BLOCK_LISTS, validateVariables, type LemlistVariables } from '@pg/shared';
+import { HARD_BLOCK_LISTS, validateVariables, type LemlistVariables } from '@pg/shared';
 import type { Env } from '../env.js';
 import { ALL, EDITORS } from './roles.js';
 
@@ -111,59 +107,9 @@ export const pushRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app, { env
       const orgIds = members.map((m) => m.orgId);
       if (orgIds.length === 0) return reply.code(400).send({ error: 'empty', message: 'La liste est vide.' });
 
-      const config = await getActiveConfig(app.db);
-      const labels = new Map(config.signalTypes.map((t) => [t.key, t.label]));
-      const [orgRows, targets, supp, evidenceRows] = await Promise.all([
-        app.db.select({ o: organizations, s: scores }).from(organizations).leftJoin(scores, eq(scores.organizationId, organizations.id)).where(inArray(organizations.id, orgIds)),
-        targetContacts(app.db, orgIds),
-        app.db.select({ orgId: suppressionEntries.organizationId, listKey: suppressionEntries.listKey }).from(suppressionEntries).where(and(inArray(suppressionEntries.organizationId, orgIds), activeSuppression)),
-        app.db
-          .selectDistinctOn([signals.organizationId, signals.signalTypeKey], { orgId: signals.organizationId, key: signals.signalTypeKey, excerpt: sql<string | null>`${signals.evidence}->>'excerpt'` })
-          .from(signals)
-          .where(inArray(signals.organizationId, orgIds))
-          .orderBy(signals.organizationId, signals.signalTypeKey, desc(signals.occurredAt)),
-      ]);
-      // Blacklists by email too (e.g. simulator sequence of an email not yet attached to the pharmacy).
-      const targetEmails = [...new Set([...targets.values()].map((c) => c.email?.toLowerCase()).filter(Boolean) as string[])];
-      const suppByEmail = targetEmails.length
-        ? Map.groupBy(
-            await app.db.select({ email: suppressionEntries.email, listKey: suppressionEntries.listKey }).from(suppressionEntries).where(and(inArray(sql`lower(${suppressionEntries.email})`, targetEmails), activeSuppression)),
-            (s) => s.email!.toLowerCase(),
-          )
-        : new Map<string, Array<{ email: string | null; listKey: string }>>();
-      const suppByOrg = Map.groupBy(supp, (s) => s.orgId);
-      const evidence = new Map(evidenceRows.map((e) => [`${e.orgId}:${e.key}`, e.excerpt]));
-
-      const items: Array<typeof pushItems.$inferInsert> = [];
-      const [batch] = await app.db
-        .insert(pushBatches)
-        .values({ listId, lemlistCampaignId, status: 'pending_review', createdBy: req.user!.id, dryRun })
-        .returning();
-      for (const { o, s } of orgRows) {
-        const c = targets.get(o.id);
-        if (!c) continue; // no decision maker: cannot be pushed (reported in coverage)
-        const key = s?.topSignalKey ?? null;
-        const variables = buildVariables({
-          contact: c,
-          organization: o,
-          score: { total: s?.total ?? 0, temperature: s?.temperature ?? 'cold' },
-          topSignal: key ? { key, label: labels.get(key) ?? key, occurredAt: s?.topSignalAt ?? null, excerpt: evidence.get(`${o.id}:${key}`) ?? null } : null,
-        });
-        const blockedLists = [...new Set([...(suppByOrg.get(o.id) ?? []), ...((c.email && suppByEmail.get(c.email.toLowerCase())) || [])].map((b) => b.listKey))];
-        const blocked = blockedLists.length ? blockedLists : null;
-        const noEmail = !c.email || c.emailStatus === 'invalid';
-        items.push({
-          batchId: batch!.id,
-          contactId: c.id,
-          variables,
-          excluded: !!blocked || noEmail,
-          exclusionReason: blocked ? `Blacklist : ${blocked.join(', ')}` : noEmail ? 'Pas d’email valide' : null,
-        });
-      }
-      for (let i = 0; i < items.length; i += 500) await app.db.insert(pushItems).values(items.slice(i, i + 500));
-      await app.db.update(pushBatches).set({ itemCount: items.length }).where(eq(pushBatches.id, batch!.id));
-      await app.audit(req, 'push.prepare', 'push_batch', batch!.id, null, { listId, lemlistCampaignId, items: items.length, dryRun });
-      return { id: batch!.id, items: items.length };
+      const batch = await preparePushBatch(app.db, { listId, orgIds, lemlistCampaignId, createdBy: req.user!.id, dryRun });
+      await app.audit(req, 'push.prepare', 'push_batch', batch.id, null, { listId, lemlistCampaignId, items: batch.items, dryRun });
+      return { id: batch.id, items: batch.items };
     },
   );
 

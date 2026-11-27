@@ -25,6 +25,7 @@ import {
   Shield,
   Sun,
   UserCheck,
+  Workflow,
   Zap,
   type LucideIcon,
 } from 'lucide-react';
@@ -46,6 +47,7 @@ export const NAV: NavItem[] = [
   { to: '/rendez-vous', label: 'Rendez-vous', icon: CalendarCheck, key: 'g v', section: 'Pilotage' },
   { to: '/carte', label: 'Carte', icon: Map, key: 'g m', section: 'Pilotage' },
   { to: '/listes', label: 'Listes', icon: ListFilter, key: 'g l', section: 'Prospection' },
+  { to: '/scenarios', label: 'Scénarios', icon: Workflow, key: 'g z', section: 'Prospection' },
   { to: '/envois', label: 'Envois', icon: Send, key: 'g e', badge: 'pushes', section: 'Prospection' },
   { to: '/blacklists', label: 'Blacklists', icon: Ban, key: 'g b', section: 'Prospection' },
   { to: '/scoring', label: 'Scoring', icon: Gauge, key: 'g c', section: 'Configuration' },

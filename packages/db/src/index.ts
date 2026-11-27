@@ -19,3 +19,5 @@ export * from './rules-service.js';
 export * from './sync-service.js';
 export * from './catalog-service.js';
 export * from './inbound-service.js';
+export * from './push-service.js';
+export * from './scenario-service.js';

@@ -49,7 +49,7 @@ export interface Campaign {
 
 export const useCampaigns = () => useQuery({ queryKey: ['campaigns'], queryFn: () => api<{ mock: boolean; campaigns: Campaign[] }>('/api/lemlist/campaigns'), staleTime: 5 * 60_000 });
 
-function useDebounced<T>(value: T, ms = 400): T {
+export function useDebounced<T>(value: T, ms = 400): T {
   const [v, setV] = useState(value);
   useEffect(() => {
     const t = setTimeout(() => setV(value), ms);

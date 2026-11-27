@@ -8,6 +8,7 @@ import { refreshList } from './lists-service.js';
 import { runEnabledRules } from './rules-service.js';
 import { connectors, contacts, credentials, fieldProvenance, identityMatches, lists, meetings, organizations, signals, suppressionEntries, suppressionLists, syncRuns } from './schema.js';
 import { closeSimulatorSequences, rebuildMeetingFreeze } from './inbound-service.js';
+import { runEnabledScenarios } from './scenario-service.js';
 
 /**
  * Sync engine: runs a READ-ONLY connector and applies its output to the platform DB.
@@ -428,6 +429,10 @@ export async function runConnectorSync(db: Db, key: string, opts: { masterKey: s
       await runEnabledRules(db);
       await recomputeScores(db);
       for (const l of await db.select({ id: lists.id }).from(lists).where(and(isNull(lists.deletedAt), eq(lists.refresh, 'every_run')))) await refreshList(db, l.id);
+      // Scenarios last (fresh scores and lists). They never push: at most a batch « à valider » (ADR 0009).
+      const runs = await runEnabledScenarios(db, { dryRun: process.env.LEMLIST_DRY_RUN !== 'false' });
+      const handled = runs.reduce((n, r) => n + (r.summary?.handled ?? 0), 0);
+      if (runs.length) out.notes.push(`Scénarios : ${runs.length} exécuté(s), ${handled} officine(s) traitée(s)${runs.some((r) => r.error) ? `, ${runs.filter((r) => r.error).length} en erreur` : ''}.`);
     }
     await db
       .update(syncRuns)

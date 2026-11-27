@@ -554,3 +554,48 @@ export const meetings = pgTable(
     index('meetings_email_idx').on(sql`lower(${t.inviteeEmail})`),
   ],
 );
+
+// ─── Scenarios (ADR 0009) ──────────────────────────────────────────────────────
+
+export const scenarios = pgTable('scenarios', {
+  id: id(),
+  name: text('name').notNull(),
+  description: text('description').notNull().default(''),
+  /** Condition DSL (same as lists), validated by `scenarioInputSchema`. */
+  condition: jsonb('condition').notNull(),
+  mode: text('mode', { enum: ['shadow', 'manual', 'semi_auto'] }).notNull().default('shadow'),
+  enabled: boolean('enabled').notNull().default(false),
+  /** The scenario's own list (definition = condition, blacklists excluded, reachable decision maker). */
+  listId: uuid('list_id')
+    .notNull()
+    .references(() => lists.id),
+  lemlistCampaignId: text('lemlist_campaign_id'),
+  dailyCap: integer('daily_cap').notNull().default(20),
+  cooldownDays: integer('cooldown_days').notNull().default(90),
+  createdBy: uuid('created_by').references(() => users.id),
+  lastRunAt: timestamp('last_run_at', { withTimezone: true }),
+  lastRunSummary: jsonb('last_run_summary').$type<{ matched: number; handled: number; skippedCap: number; batchId: string | null; mode: string }>(),
+  ...timestamps,
+  ...softDelete,
+});
+
+/** Journal: one row per account handled (or that would have been, in shadow mode). Also the cooldown memory. */
+export const scenarioEvents = pgTable(
+  'scenario_events',
+  {
+    id: id(),
+    scenarioId: uuid('scenario_id')
+      .notNull()
+      .references(() => scenarios.id),
+    organizationId: uuid('organization_id')
+      .notNull()
+      .references(() => organizations.id),
+    contactId: uuid('contact_id').references(() => contacts.id),
+    mode: text('mode', { enum: ['shadow', 'manual', 'semi_auto'] }).notNull(),
+    action: text('action', { enum: ['would_handle', 'added', 'batch_prepared', 'skipped_cap'] }).notNull(),
+    batchId: uuid('batch_id').references(() => pushBatches.id),
+    detail: text('detail'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('scenario_events_scenario_idx').on(t.scenarioId, t.createdAt), index('scenario_events_org_idx').on(t.scenarioId, t.organizationId)],
+);

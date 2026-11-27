@@ -12,6 +12,7 @@ import { IdentityReviewPage } from '@/features/identity';
 import { ListDetailPage, ListsPage } from '@/features/lists';
 import { MapPage } from '@/features/map';
 import { MeetingsPage } from '@/features/meetings';
+import { ScenariosPage } from '@/features/scenarios';
 import { PushesPage, PushReviewPage } from '@/features/pushes';
 import { AuthGate, useAuth } from '@/features/auth';
 import { DashboardPage } from '@/features/dashboard';
@@ -91,6 +92,7 @@ const routeTree = rootRoute.addChildren([
   route('/admin', AdminGuard),
   listsRoute,
   listRoute,
+  route('/scenarios', ScenariosPage),
   route('/envois', PushesPage),
   pushRoute,
   route('/carte', MapPage),

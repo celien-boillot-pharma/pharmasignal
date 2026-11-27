@@ -343,6 +343,52 @@ describe.skipIf(!hasDb)('API (integration, local dev DB)', () => {
   });
 });
 
+describe.skipIf(!hasDb)('scenarios API (integration, local dev DB)', () => {
+  let app: FastifyInstance;
+  let db: Db;
+  let pool: { end: () => Promise<void> };
+  const env = loadEnv();
+  const origin = env.WEB_ORIGIN;
+  beforeAll(async () => {
+    ({ db, pool } = createDb(env.DATABASE_URL));
+    app = await buildApp(env, db, { logger: false, loginRateMax: 1000 });
+  });
+  afterAll(async () => {
+    await app.close();
+    await pool.end();
+  });
+  it('lets editors create, preview, run in shadow and delete a scenario; readers can only read', async () => {
+    const login = async (email: string, password: string) => {
+      const res = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email, password }, headers: { origin } });
+      const cookie = res.cookies.find((c) => c.name === 'pg_session');
+      return { cookie: cookie ? `pg_session=${cookie.value}` : '', csrf: res.json<{ csrfToken?: string }>().csrfToken ?? '' };
+    };
+    const admin = await login(process.env.SEED_ADMIN_EMAIL ?? 'admin@pharmagreen.local', process.env.SEED_ADMIN_PASSWORD ?? '');
+    const h = { cookie: admin.cookie, origin, 'x-csrf-token': admin.csrf };
+    const condition = { kind: 'group', id: 'g', op: 'and', children: [{ kind: 'rule', id: 'r', field: 'temperature', operator: 'in', value: ['hot'] }] };
+    expect((await app.inject({ method: 'POST', url: '/api/scenarios/preview', headers: h, payload: { condition } })).json().count).toBeGreaterThanOrEqual(0);
+    // Semi-auto without a campaign is refused.
+    expect((await app.inject({ method: 'POST', url: '/api/scenarios', headers: h, payload: { name: `Sc ${RUN}`, condition, mode: 'semi_auto' } })).statusCode).toBe(400);
+    const created = await app.inject({ method: 'POST', url: '/api/scenarios', headers: h, payload: { name: `Sc ${RUN}`, condition, mode: 'shadow', dailyCap: 3 } });
+    expect(created.statusCode).toBe(200);
+    const id = created.json().id as string;
+    const run = await app.inject({ method: 'POST', url: `/api/scenarios/${id}/run`, headers: h });
+    expect(run.statusCode).toBe(200);
+    expect(run.json()).toMatchObject({ mode: 'shadow', batchId: null });
+    expect(run.json().handled).toBeLessThanOrEqual(3);
+    expect((await app.inject({ method: 'GET', url: `/api/scenarios/${id}/events`, headers: h })).json().length).toBe(run.json().handled);
+
+    const email = `scn-${RUN}@example.test`;
+    await app.inject({ method: 'POST', url: '/api/admin/users', headers: h, payload: { email, name: 'Lecteur', role: 'reader', password: 'Lecture-654321' } });
+    const reader = await login(email, 'Lecture-654321');
+    expect((await app.inject({ method: 'GET', url: '/api/scenarios', headers: { cookie: reader.cookie } })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'POST', url: `/api/scenarios/${id}/run`, headers: { cookie: reader.cookie, origin, 'x-csrf-token': reader.csrf } })).statusCode).toBe(403);
+
+    expect((await app.inject({ method: 'DELETE', url: `/api/scenarios/${id}`, headers: h })).statusCode).toBe(200);
+    await db.update(users).set({ isActive: false }).where(eq(users.email, email));
+  });
+});
+
 describe('meeting channel (CRM rules)', () => {
   const none = { simulatorBefore: false, contactFormBefore: false, inLemlistSequence: false, utm: {} };
   it('keeps simulator and website leads inbound even if they were in a lemlist sequence', () => {
