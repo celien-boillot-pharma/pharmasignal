@@ -14,7 +14,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
-import type { Contribution, HardTriggerResult, ScoringConfig } from '@pg/shared';
+import type { Contribution, EnrichmentFact, EnrichmentHook, HardTriggerResult, ScoringConfig } from '@pg/shared';
 
 const id = () => uuid('id').primaryKey().defaultRandom();
 const timestamps = {
@@ -572,6 +572,8 @@ export const scenarios = pgTable('scenarios', {
   lemlistCampaignId: text('lemlist_campaign_id'),
   dailyCap: integer('daily_cap').notNull().default(20),
   cooldownDays: integer('cooldown_days').notNull().default(90),
+  /** Enrich handled pharmacies with Claude (ADR 0010). */
+  enrich: boolean('enrich').notNull().default(false),
   createdBy: uuid('created_by').references(() => users.id),
   lastRunAt: timestamp('last_run_at', { withTimezone: true }),
   lastRunSummary: jsonb('last_run_summary').$type<{ matched: number; handled: number; skippedCap: number; batchId: string | null; mode: string }>(),
@@ -598,4 +600,32 @@ export const scenarioEvents = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('scenario_events_scenario_idx').on(t.scenarioId, t.createdAt), index('scenario_events_org_idx').on(t.scenarioId, t.organizationId)],
+);
+
+// ─── Enrichment with Claude (ADR 0010) ─────────────────────────────────────────
+
+export const enrichments = pgTable(
+  'enrichments',
+  {
+    id: id(),
+    organizationId: uuid('organization_id')
+      .notNull()
+      .references(() => organizations.id),
+    contactId: uuid('contact_id').references(() => contacts.id),
+    status: text('status', { enum: ['queued', 'running', 'done', 'failed', 'skipped_budget'] }).notNull().default('queued'),
+    trigger: text('trigger', { enum: ['manual', 'scenario'] }).notNull(),
+    scenarioId: uuid('scenario_id').references(() => scenarios.id),
+    requestedBy: uuid('requested_by').references(() => users.id),
+    /** Sourced facts; the user can keep or discard each one. */
+    facts: jsonb('facts').$type<EnrichmentFact[]>().notNull().default([]),
+    hook: jsonb('hook').$type<EnrichmentHook | null>(),
+    website: text('website'),
+    droppedUnsourced: integer('dropped_unsourced').notNull().default(0),
+    costUsd: numeric('cost_usd', { mode: 'number' }).notNull().default(0),
+    error: text('error'),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [index('enrichments_org_idx').on(t.organizationId, t.createdAt), index('enrichments_status_idx').on(t.status, t.createdAt)],
 );

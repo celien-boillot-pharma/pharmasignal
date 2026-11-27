@@ -4,7 +4,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { adapterFor, withDefaultMappings } from '@pg/connectors';
 import { connectorContext, connectors, credentials, suppressionEntries, syncRuns, systemState } from '@pg/db';
-import { airtableConfigSchema, brevoConfigSchema, calendlyConfigSchema, CATALOG_BY_KEY, catalogKeyFor, hubspotConfigSchema, lemlistConfigSchema, mcpConfigSchema, webflowConfigSchema, type ConnectorCatalogEntry } from '@pg/shared';
+import { airtableConfigSchema, anthropicConfigSchema, brevoConfigSchema, calendlyConfigSchema, CATALOG_BY_KEY, catalogKeyFor, hubspotConfigSchema, lemlistConfigSchema, mcpConfigSchema, webflowConfigSchema, type ConnectorCatalogEntry } from '@pg/shared';
 import { encryptSecret } from '../crypto.js';
 import type { Env } from '../env.js';
 import { enqueueSync } from '../queue.js';
@@ -41,6 +41,7 @@ function configSchemaFor(key: string) {
   if (key === 'brevo') return brevoConfigSchema;
   if (key === 'lemlist') return lemlistConfigSchema;
   if (key === 'calendly') return calendlyConfigSchema;
+  if (key === 'anthropic') return anthropicConfigSchema;
   if (key.startsWith('mcp_')) return mcpConfigSchema;
   return z.object({}).passthrough();
 }

@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { AlertTriangle, ArrowLeft, Ban, CheckCircle2, CircleDot, FlaskConical, Mail, Rocket, Send, ShieldCheck, XCircle } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Ban, CheckCircle2, CircleDot, FlaskConical, Mail, Rocket, Send, ShieldCheck, Sparkles, XCircle } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { LemlistVariables, ValidationIssue } from '@pg/shared';
 import { Sheet, Tabs, useConfirm } from '@/components/primitives';
 import { Badge, Button, Card, EMAIL_STATUS, EmptyState, ErrorState, Input, Label, PageHeader, Skeleton, Tooltip, useToast } from '@/components/ui';
 import { useAuth } from '@/features/auth';
+import { useEnrichOrg } from '@/features/enrichment';
 import { api } from '@/lib/api';
 import { cn, fmtDateTime } from '@/lib/utils';
 
@@ -43,6 +44,7 @@ interface Item {
   emailStatus: string;
   organizationId: string;
   issues: ValidationIssue[];
+  enrichment: { id: string; status: 'queued' | 'running' | 'done' | 'failed' | 'skipped_budget'; factsKept: number; hasHook: boolean } | null;
 }
 interface BatchDetail {
   id: string;
@@ -155,7 +157,12 @@ export function PushReviewPage({ id }: { id: string }) {
   const navigate = useNavigate();
   const [filter, setFilter] = useState<Filter>('all');
   const [selected, setSelected] = useState<Item | null>(null);
-  const q = useQuery({ queryKey: ['batch', id], queryFn: () => api<BatchDetail>(`/api/push-batches/${id}`) });
+  const q = useQuery({
+    queryKey: ['batch', id],
+    queryFn: () => api<BatchDetail>(`/api/push-batches/${id}`),
+    // While Claude enriches rows, refresh so the new accroche shows up.
+    refetchInterval: (query) => (query.state.data?.items.some((i) => i.enrichment?.status === 'queued' || i.enrichment?.status === 'running') ? 4000 : false),
+  });
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ['batch', id] });
     qc.invalidateQueries({ queryKey: ['batches'] });
@@ -302,7 +309,10 @@ export function PushReviewPage({ id }: { id: string }) {
                     <p className="text-[11px] text-muted">{it.variables.companyName} · {it.variables.city}</p>
                   </td>
                   <td className="max-w-48 px-3 py-2"><span className="line-clamp-2">{it.variables.signalPrincipal || <span className="text-muted">—</span>}</span></td>
-                  <td className="max-w-md px-3 py-2 text-muted"><span className="line-clamp-2">{it.variables.icebreaker}</span></td>
+                  <td className="max-w-md px-3 py-2 text-muted">
+                    <span className="line-clamp-2">{it.variables.icebreaker}</span>
+                    <EnrichCell item={it} editable={editable} />
+                  </td>
                   <td className="px-3 py-2">
                     <div className="flex flex-wrap gap-1">
                       {it.excluded && <Badge><Ban size={10} /> {it.exclusionReason}</Badge>}
@@ -426,5 +436,25 @@ function ItemSheet({ item, editable, onClose, onSave }: { item: Item | null; edi
         </div>
       </div>
     </Sheet>
+  );
+}
+
+/** Per-row enrichment state in the review screen; the worker rewrites the accroche of rows « à valider » when done. */
+function EnrichCell({ item, editable }: { item: Item; editable: boolean }) {
+  const enrich = useEnrichOrg();
+  const e = item.enrichment;
+  if (e?.status === 'queued' || e?.status === 'running') return <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-brand"><CircleDot size={10} className="animate-pulse" /> enrichissement en cours…</span>;
+  if (e?.status === 'done' && e.hasHook) return <span className="mt-1 inline-flex"><Badge tone="brand"><Sparkles size={10} /> enrichi · {e.factsKept} fait(s) sourcé(s)</Badge></span>;
+  if (!editable) return null;
+  return (
+    <span className="mt-1 flex items-center gap-2" onClick={(ev) => ev.stopPropagation()}>
+      {e?.status === 'skipped_budget' && <Badge tone="warm">budget atteint</Badge>}
+      {e?.status === 'done' && !e.hasHook && <Badge>aucun fait trouvé</Badge>}
+      {e?.status !== 'done' && (
+        <button type="button" disabled={enrich.isPending} onClick={() => enrich.mutate({ orgId: item.organizationId })} className="inline-flex items-center gap-1 text-[11px] text-brand hover:underline">
+          <Sparkles size={10} /> Enrichir avec Claude
+        </button>
+      )}
+    </span>
   );
 }

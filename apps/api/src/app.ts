@@ -19,6 +19,7 @@ import { extraRoutes } from './routes/extras.js';
 import { connectorRoutes } from './routes/connectors.js';
 import { meetingRoutes } from './routes/meetings.js';
 import { scenarioRoutes } from './routes/scenarios.js';
+import { enrichmentRoutes } from './routes/enrichment.js';
 
 export async function buildApp(env: Env, db: Db, opts: { logger?: boolean; loginRateMax?: number } = {}): Promise<FastifyInstance> {
   const app = Fastify({
@@ -74,6 +75,7 @@ export async function buildApp(env: Env, db: Db, opts: { logger?: boolean; login
   await app.register(connectorRoutes, { env });
   await app.register(meetingRoutes, { env });
   await app.register(scenarioRoutes, { env });
+  await app.register(enrichmentRoutes, { env });
 
   return app;
 }

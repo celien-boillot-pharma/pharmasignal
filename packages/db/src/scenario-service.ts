@@ -1,9 +1,10 @@
 import { and, desc, eq, gte, inArray, isNull, sql } from 'drizzle-orm';
-import type { ConditionNode, ListDefinition, ScenarioInput, ScenarioMode } from '@pg/shared';
+import { anthropicConfigSchema, type ConditionNode, type ListDefinition, type ScenarioInput, type ScenarioMode } from '@pg/shared';
 import type { Db } from './index.js';
 import { refreshList } from './lists-service.js';
 import { preparePushBatch } from './push-service.js';
-import { listMemberships, lists, scenarioEvents, scenarios, scores } from './schema.js';
+import { requestEnrichment } from './enrichment-service.js';
+import { connectors, listMemberships, lists, scenarioEvents, scenarios, scores } from './schema.js';
 
 /**
  * Scenario engine (ADR 0009). NEVER pushes to lemlist: the most it does is prepare a batch « à valider »
@@ -96,6 +97,12 @@ export async function runScenario(db: Db, scenarioId: string, opts: { dryRun: bo
         handle.map((h) => ({ scenarioId: sc.id, organizationId: h.orgId, contactId: h.contactId, mode, action: mode === 'shadow' ? ('would_handle' as const) : ('added' as const), detail: mode === 'shadow' ? 'Aurait été traité (mode fantôme)' : null, createdAt: now })),
       );
     }
+  }
+  // Enrichment (ADR 0010): queued for the worker, within the monthly budget; the accroche then updates the batch « à valider ».
+  if (sc.enrich && mode !== 'shadow' && handle.length) {
+    const [cl] = await db.select({ config: connectors.config }).from(connectors).where(eq(connectors.key, 'anthropic'));
+    const { cacheDays } = anthropicConfigSchema.parse(cl?.config ?? {});
+    for (const h of handle) await requestEnrichment(db, h.orgId, { trigger: 'scenario', scenarioId: sc.id, cacheDays });
   }
   await db.update(scenarios).set({ lastRunAt: now, lastRunSummary: summary }).where(eq(scenarios.id, sc.id));
   return summary;

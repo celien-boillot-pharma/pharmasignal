@@ -6,6 +6,7 @@ import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip as RToolti
 import { formatContribution, TEMPERATURE_LABELS } from '@pg/shared';
 import { Badge, Button, Card, EMAIL_STATUS, EmptyState, ErrorState, Skeleton, TemperatureBadge, Tooltip } from '@/components/ui';
 import { useAuth } from '@/features/auth';
+import { EnrichmentCard } from '@/features/enrichment';
 import { BulkBlacklistDialog } from '@/features/organizations';
 import { api } from '@/lib/api';
 import type { Contribution, OrgDetail, Temperature } from '@/lib/types';
@@ -159,6 +160,8 @@ export function OrganizationDetailPage({ id }: { id: string }) {
           ) : (
             <Card><EmptyState title="Pas encore de score" /></Card>
           )}
+
+          <EnrichmentCard orgId={id} />
 
           <Card title={`Timeline (${signals.length} signaux)`}>
             {signals.length === 0 ? (

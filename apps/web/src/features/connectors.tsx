@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, CircleAlert, Clock, ExternalLink, KeyRound, Lock, Play, Plus, Plug, RefreshCw, ShieldCheck, Trash2, XCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { CONNECTOR_CATEGORIES, CRON_PRESETS, newId, suggestListForAirtableMotif, type ConnectorCategory, type ConnectorFieldDef } from '@pg/shared';
+import { anthropicConfigSchema, CLAUDE_MODELS, CONNECTOR_CATEGORIES, CRON_PRESETS, newId, suggestListForAirtableMotif, type ConnectorCategory, type ConnectorFieldDef } from '@pg/shared';
 import { Sheet, Switch, Tabs, useConfirm } from '@/components/primitives';
 import { Badge, Button, Card, Dialog, EmptyState, ErrorState, Input, Label, PageHeader, Select, Skeleton, useToast } from '@/components/ui';
 import { useAuth } from '@/features/auth';
+import type { EnrichmentUsage } from '@/features/enrichment';
 import { api } from '@/lib/api';
 import type { SuppressionList } from '@/lib/types';
 import { cn, fmtAgo, fmtDateTime } from '@/lib/utils';
@@ -222,9 +223,11 @@ function ConnectorSheet({ connector: c, onClose }: { connector: Connector; onClo
             <Button onClick={() => test.mutate()} disabled={test.isPending}>
               <RefreshCw size={14} className={test.isPending ? 'animate-spin' : ''} /> Tester la connexion
             </Button>
-            <Button variant="primary" onClick={() => run.mutate()} disabled={!c.lastTestOk || run.isPending}>
-              <Play size={14} /> Lancer maintenant
-            </Button>
+            {c.key !== 'anthropic' && (
+              <Button variant="primary" onClick={() => run.mutate()} disabled={!c.lastTestOk || run.isPending}>
+                <Play size={14} /> Lancer maintenant
+              </Button>
+            )}
           </>
         ) : (
           <Button onClick={onClose}>Fermer</Button>
@@ -317,6 +320,7 @@ function SetupTab({ c, admin, onPatch }: { c: Connector; admin: boolean; onPatch
         )}
       </section>
 
+      {c.key !== 'anthropic' && (
       <section>
         <p className="mb-2 text-[13px] font-semibold">Synchronisation automatique</p>
         <div className="space-y-3 rounded-lg border border-border p-3 text-[13px]">
@@ -345,6 +349,7 @@ function SetupTab({ c, admin, onPatch }: { c: Connector; admin: boolean; onPatch
           </p>
         </div>
       </section>
+      )}
     </div>
   );
 }
@@ -386,6 +391,7 @@ function MappingTab({ c, admin, onSave }: { c: Connector; admin: boolean; onSave
   if (c.key === 'brevo') return <BrevoMapping c={c} admin={admin} onSave={onSave} />;
   if (c.key === 'lemlist') return <LemlistInfo c={c} />;
   if (c.key === 'calendly') return <CalendlyMapping c={c} admin={admin} onSave={onSave} />;
+  if (c.key === 'anthropic') return <ClaudeSettings c={c} admin={admin} onSave={onSave} />;
   if (c.key === 'rpps') {
     return (
       <div className="space-y-3 text-[13px]">
@@ -630,6 +636,52 @@ function BrevoMapping({ c, admin, onSave }: { c: Connector; admin: boolean; onSa
         </div>
       </div>
       {admin && <div className="flex justify-end"><Button variant="primary" onClick={() => onSave({ simulatorListIds: selected, inboundExclusionDays: days, sequenceDays: seqDays })}>Enregistrer</Button></div>}
+    </div>
+  );
+}
+
+function ClaudeSettings({ c, admin, onSave }: { c: Connector; admin: boolean; onSave: (cfg: Record<string, unknown>) => void }) {
+  const cfg = anthropicConfigSchema.parse(c.config ?? {});
+  const [d, setD] = useState(cfg);
+  const usage = useQuery({ queryKey: ['enrichment-usage'], queryFn: () => api<EnrichmentUsage>('/api/enrichment/usage') });
+  const num = (k: keyof typeof d, v: string) => setD({ ...d, [k]: Number(v) });
+  return (
+    <div className="space-y-5 text-[13px]">
+      <ul className="list-disc space-y-1 pl-5 text-muted">
+        <li>
+          <strong>Recherche</strong> : Claude cherche sur le web (au plus {d.maxSearches} recherche(s) par officine) et lit le site de l’officine. LinkedIn est bloqué. Chaque fait doit
+          venir d’une page réellement consultée, sinon il est écarté.
+        </li>
+        <li><strong>Rédaction</strong> : l’accroche n’utilise que les faits que vous gardez. Mots interdits et chiffres non vérifiables sont contrôlés comme d’habitude.</li>
+        <li>Une officine enrichie n’est pas re-cherchée avant {d.cacheDays} jours, sauf si vous cliquez « Relancer ».</li>
+        <li>Les données envoyées à Anthropic : nom, adresse et groupement de l’officine, nom du titulaire, signal détecté. Rien d’autre.</li>
+      </ul>
+      {usage.data && (
+        <div className="rounded-md bg-panel-2 px-3 py-2">
+          Ce mois-ci : <strong>{usage.data.spentEur.toFixed(2)} €</strong> sur {usage.data.budgetEur} € · {usage.data.doneThisMonth} officine(s) enrichie(s)
+          {usage.data.avgEur !== null ? ` · ${usage.data.avgEur.toFixed(3)} € en moyenne` : ''}
+        </div>
+      )}
+      <div className="grid gap-4 md:grid-cols-2">
+        <div>
+          <Label>Modèle de recherche</Label>
+          <Select disabled={!admin} className="w-full" value={d.researchModel} onChange={(e) => setD({ ...d, researchModel: e.target.value as typeof d.researchModel })}>
+            {CLAUDE_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+          </Select>
+        </div>
+        <div>
+          <Label>Modèle de rédaction</Label>
+          <Select disabled={!admin} className="w-full" value={d.writingModel} onChange={(e) => setD({ ...d, writingModel: e.target.value as typeof d.writingModel })}>
+            {CLAUDE_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+          </Select>
+        </div>
+        <div><Label>Budget mensuel (€)</Label><Input disabled={!admin} type="number" min={0} max={5000} className="w-32" value={d.monthlyBudgetEur} onChange={(e) => num('monthlyBudgetEur', e.target.value)} /></div>
+        <div><Label>Recherches web max par officine</Label><Input disabled={!admin} type="number" min={0} max={5} className="w-32" value={d.maxSearches} onChange={(e) => num('maxSearches', e.target.value)} /></div>
+        <div><Label>Cache (jours)</Label><Input disabled={!admin} type="number" min={1} max={365} className="w-32" value={d.cacheDays} onChange={(e) => num('cacheDays', e.target.value)} /></div>
+        <div><Label>Confiance minimale pour garder un fait (0 à 1)</Label><Input disabled={!admin} type="number" step={0.05} min={0} max={1} className="w-32" value={d.minConfidence} onChange={(e) => num('minConfidence', e.target.value)} /></div>
+      </div>
+      <p className="text-[11px] text-muted">Tarifs Anthropic au 27/11/2026 : Haiku 5.5 0,10 $ / 0,50 $ par million de tokens, Sonnet 5.5 2 $ / 10 $, Opus 5.5 4 $ / 20 $ ; recherche web 0,01 $. Budget converti à {d.eurPerUsd} € pour 1 $.</p>
+      {admin && <div className="flex justify-end"><Button variant="primary" onClick={() => onSave(d)}>Enregistrer</Button></div>}
     </div>
   );
 }

@@ -5,7 +5,7 @@ import { z } from 'zod';
  * Every connector is READ-ONLY: the platform only reads external tools (CLAUDE.md §1, §5).
  */
 
-export type ConnectorCategory = 'public' | 'crm' | 'outbound' | 'mcp';
+export type ConnectorCategory = 'public' | 'crm' | 'outbound' | 'mcp' | 'ai';
 
 export interface ConnectorFieldDef {
   key: string;
@@ -36,6 +36,7 @@ export const CONNECTOR_CATEGORIES: Record<ConnectorCategory, string> = {
   crm: 'CRM & outils internes',
   outbound: 'Prospection',
   mcp: 'MCP & outils internes',
+  ai: 'Intelligence artificielle',
 };
 
 export const CONNECTOR_CATALOG: readonly ConnectorCatalogEntry[] = [
@@ -132,6 +133,18 @@ export const CONNECTOR_CATALOG: readonly ConnectorCatalogEntry[] = [
       { key: 'webhookSigningKey', label: 'Clé de signature du webhook (production)', type: 'secret', required: false, help: 'Choisie à la création de l’abonnement webhook (voir docs/RUNBOOK.md). Sans elle, le webhook est refusé et seul le relevé toutes les 5 minutes fonctionne.' },
     ],
     defaultCron: '*/5 * * * *',
+  },
+  {
+    key: 'anthropic',
+    label: 'Claude (Anthropic)',
+    category: 'ai',
+    availability: 'available',
+    description: 'Enrichissement : recherche de faits publics et sourcés sur l’officine, puis rédaction de l’accroche. Budget mensuel plafonné. Aucune synchronisation : il travaille à la demande (bouton « Enrichir ») ou depuis un scénario.',
+    feeds: ['Faits sourcés dans la fiche officine', 'Accroche personnalisée des lots à valider'],
+    scopes: ['Clé API Anthropic (console.anthropic.com), idéalement dans un workspace dédié avec une limite de dépense'],
+    docsUrl: 'https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool',
+    fields: [{ key: 'apiKey', label: 'Clé API Anthropic', type: 'secret', required: true, placeholder: 'sk-ant-…', help: 'Console Anthropic → API keys. Fixez aussi une limite de dépense côté Anthropic : double sécurité avec le plafond de l’outil.' }],
+    defaultCron: null,
   },
   {
     key: 'rpps',
@@ -281,4 +294,64 @@ export function suggestListForAirtableMotif(motif: string): string | null {
   if (m.includes('refus') || m.includes('perdu')) return 'pas_interesse';
   if (m.includes('pharmacall')) return 'pharmacall';
   return 'manuel';
+}
+
+// ─── Enrichment with Claude (ADR 0010) ─────────────────────────────────────────
+
+export const CLAUDE_MODELS = [
+  { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5 — économique' },
+  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5 — équilibré' },
+  { id: 'claude-opus-5-5', label: 'Claude Opus 5.5 — le plus fin' },
+] as const;
+export type ClaudeModelId = (typeof CLAUDE_MODELS)[number]['id'];
+
+/** USD per million tokens (Anthropic pricing page, read 2026-11-27). Haiku 5.5: higher tier above 100k input tokens. */
+export const CLAUDE_PRICING: Record<ClaudeModelId, { input: number; output: number; inputLong?: number; outputLong?: number }> = {
+  'claude-haiku-5-5': { input: 0.1, output: 0.5, inputLong: 0.5, outputLong: 2.5 },
+  'claude-sonnet-5-5': { input: 2, output: 10 },
+  'claude-opus-5-5': { input: 4, output: 20 },
+};
+/** Web search: 10 USD per 1,000 searches. Web fetch: no tool fee (tokens only). */
+export const WEB_SEARCH_USD = 0.01;
+
+export function claudeCostUsd(model: string, inputTokens: number, outputTokens: number, webSearches = 0): number {
+  const p = CLAUDE_PRICING[model as ClaudeModelId] ?? CLAUDE_PRICING['claude-opus-5-5'];
+  const long = inputTokens > 100_000 && p.inputLong !== undefined;
+  const inRate = long ? p.inputLong! : p.input;
+  const outRate = long ? (p.outputLong ?? p.output) : p.output;
+  return (inputTokens * inRate + outputTokens * outRate) / 1_000_000 + webSearches * WEB_SEARCH_USD;
+}
+
+const modelId = z.enum(CLAUDE_MODELS.map((m) => m.id) as [ClaudeModelId, ...ClaudeModelId[]]);
+export const anthropicConfigSchema = z.object({
+  /** Web research + fact extraction. */
+  researchModel: modelId.default('claude-haiku-5-5'),
+  /** Writing the icebreaker / accroche. */
+  writingModel: modelId.default('claude-sonnet-5-5'),
+  monthlyBudgetEur: z.number().min(0).max(5000).default(20),
+  /** Approximate conversion used for the budget display (USD invoices). */
+  eurPerUsd: z.number().min(0.5).max(1.5).default(0.92),
+  maxSearches: z.number().int().min(0).max(5).default(2),
+  /** An enriched pharmacy is not re-searched before N days (cache). */
+  cacheDays: z.number().int().min(1).max(365).default(90),
+  /** Facts below this confidence start « écartés » (the user can keep them). */
+  minConfidence: z.number().min(0).max(1).default(0.6),
+});
+export type AnthropicConfig = z.infer<typeof anthropicConfigSchema>;
+
+export const FACT_KINDS = ['presse', 'site', 'groupement', 'reprise', 'travaux', 'recrutement', 'avis', 'engagement', 'autre'] as const;
+export interface EnrichmentFact {
+  id: string;
+  text: string;
+  url: string;
+  sourceTitle: string | null;
+  kind: (typeof FACT_KINDS)[number];
+  confidence: number;
+  kept: boolean;
+}
+export interface EnrichmentHook {
+  icebreaker: string;
+  accroche: string;
+  model: string;
+  generatedAt: string;
 }

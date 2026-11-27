@@ -35,7 +35,7 @@ export const STATE_META: Record<ConnectorState, { label: string; color: string; 
 };
 
 // Sector (degrees, 0 = right, clockwise) for each family of connectors.
-const SECTORS: Record<ConnectorCategory, number> = { crm: -35, outbound: 35, mcp: 100, public: 195 };
+const SECTORS: Record<ConnectorCategory, number> = { crm: -35, outbound: 35, mcp: 100, public: 195, ai: -100 };
 const W = 960;
 const H = 560;
 const CX = W / 2;
@@ -47,6 +47,7 @@ const LABEL_POS: Record<ConnectorCategory, [number, number, 'start' | 'middle' |
   crm: [W - 24, 36, 'end'],
   outbound: [W - 24, H - 14, 'end'],
   mcp: [CX, H - 14, 'middle'],
+  ai: [CX, 22, 'middle'],
 };
 
 const initials = (label: string) =>

@@ -36,6 +36,8 @@ export const scenarioInputSchema = z
     /** An account handled by this scenario is not handled again before N days. */
     cooldownDays: z.number().int().min(1).max(365).default(90),
     enabled: z.boolean().default(false),
+    /** Enrich each handled pharmacy with Claude (sourced facts + accroche), within the monthly budget. */
+    enrich: z.boolean().default(false),
   })
   .refine((s) => s.mode !== 'semi_auto' || !!s.lemlistCampaignId, { message: 'Choisissez la campagne lemlist pour le mode semi-auto.', path: ['lemlistCampaignId'] });
 export type ScenarioInput = z.infer<typeof scenarioInputSchema>;

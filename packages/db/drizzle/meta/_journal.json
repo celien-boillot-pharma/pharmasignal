@@ -43,6 +43,13 @@
       "when": 1795791738663,
       "tag": "0005_scenarios",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795792376587,
+      "tag": "0006_enrichments",
+      "breakpoints": true
     }
   ]
 }

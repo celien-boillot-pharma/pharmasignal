@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq, inArray, like } from 'drizzle-orm';
 import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
-import { connectors, contacts, createDb, credentials, pushItems, suppressionEntries, users, type Db } from '@pg/db';
+import { connectors, contacts, createDb, credentials, organizations, pushItems, suppressionEntries, users, type Db } from '@pg/db';
 import { createHmac } from 'node:crypto';
 import { meetingChannel } from '../src/routes/meetings.js';
 import { DEFAULT_SCORING_CONFIG } from '@pg/shared';
@@ -385,6 +385,17 @@ describe.skipIf(!hasDb)('scenarios API (integration, local dev DB)', () => {
     expect((await app.inject({ method: 'POST', url: `/api/scenarios/${id}/run`, headers: { cookie: reader.cookie, origin, 'x-csrf-token': reader.csrf } })).statusCode).toBe(403);
 
     expect((await app.inject({ method: 'DELETE', url: `/api/scenarios/${id}`, headers: h })).statusCode).toBe(200);
+
+    // Enrichment: readers can read the usage, not trigger a run; editors get a clear message while Claude is not configured.
+    const [anyOrg] = await db.select({ id: organizations.id }).from(organizations).limit(1);
+    expect((await app.inject({ method: 'GET', url: '/api/enrichment/usage', headers: { cookie: reader.cookie } })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'POST', url: `/api/organizations/${anyOrg!.id}/enrich`, headers: { cookie: reader.cookie, origin, 'x-csrf-token': reader.csrf }, payload: {} })).statusCode).toBe(403);
+    const usage = (await app.inject({ method: 'GET', url: '/api/enrichment/usage', headers: h })).json();
+    if (!usage.configured) {
+      const enrich = await app.inject({ method: 'POST', url: `/api/organizations/${anyOrg!.id}/enrich`, headers: h, payload: {} });
+      expect(enrich.statusCode).toBe(400);
+      expect(enrich.json().error).toBe('not_configured');
+    }
     await db.update(users).set({ isActive: false }).where(eq(users.email, email));
   });
 });

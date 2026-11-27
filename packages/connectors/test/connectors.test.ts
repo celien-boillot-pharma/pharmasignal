@@ -351,3 +351,61 @@ describe('Calendly', () => {
     expect(out.nextCursor).toEqual({ events: { [ev.uri]: '2025-01-01T00:00:00Z', 'https://api.calendly.com/scheduled_events/EV2': 'x' } });
   });
 });
+
+import { claudeCostUsd } from '@pg/shared';
+import { anthropicClient, researchPharmacy, writeHook } from '../src/index.js';
+
+describe('Claude enrichment agent (mocked Messages API)', () => {
+  const msg = (content: unknown[], usage: Record<string, unknown>, stop = 'end_turn') => ({
+    id: `msg_${Math.random()}`, type: 'message', role: 'assistant', model: 'x', content, stop_reason: stop, stop_sequence: null,
+    usage: { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, ...usage },
+  });
+  const target = { name: 'Pharmacie du Centre', city: 'Lyon', postalCode: '69001', address: '1 rue Test', groupement: null, website: null, titulaire: { firstName: 'Claire', lastName: 'Martin' }, signal: { label: 'Nouveau titulaire (RPPS)', excerpt: 'Nouveau titulaire au RPPS' } };
+
+  it('keeps only facts whose URL was really returned by a search, blocks LinkedIn, and counts the cost', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const replies = [
+      msg(
+        [
+          { type: 'server_tool_use', id: 'srv1', name: 'web_search', input: { query: 'Pharmacie du Centre Lyon' }, caller: { type: 'direct' } },
+          { type: 'web_search_tool_result', tool_use_id: 'srv1', caller: { type: 'direct' }, content: [{ type: 'web_search_result', url: 'https://presse-locale.test/reprise-pharmacie-du-centre/', title: 'Reprise de la Pharmacie du Centre', encrypted_content: 'x', page_age: null }] },
+          { type: 'text', text: 'Reprise en 2026 par Claire Martin — https://presse-locale.test/reprise-pharmacie-du-centre' },
+        ],
+        { input_tokens: 6000, output_tokens: 500, server_tool_use: { web_search_requests: 1, web_fetch_requests: 0 } },
+      ),
+      msg([{ type: 'text', text: JSON.stringify({ facts: [
+        { text: 'Officine reprise en 2026 par Claire Martin.', url: 'https://presse-locale.test/reprise-pharmacie-du-centre', kind: 'reprise', confidence: 0.9 },
+        { text: 'Fait inventé.', url: 'https://invente.test/page', kind: 'autre', confidence: 0.95 },
+      ], website: null }) }], { input_tokens: 800, output_tokens: 150 }),
+      msg([{ type: 'text', text: JSON.stringify({ icebreaker: 'Félicitations pour la reprise de la Pharmacie du Centre.', accroche: 'Une reprise est le bon moment pour faire le point sur les stocks.' }) }], { input_tokens: 500, output_tokens: 80 }),
+    ];
+    const f = (async (_url: string | URL, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify(replies.shift()), { status: 200, headers: { 'content-type': 'application/json', 'request-id': 'req_test' } });
+    }) as typeof fetch;
+    const client = anthropicClient('sk-test', f);
+    const r = await researchPharmacy(client, target, { maxSearches: 2 });
+    expect(r.facts).toHaveLength(1);
+    expect(r.facts[0]).toMatchObject({ kind: 'reprise', kept: true, sourceTitle: 'Reprise de la Pharmacie du Centre' });
+    expect(r.droppedUnsourced).toBe(1);
+    const tools = bodies[0]!.tools as Array<{ name: string; blocked_domains?: string[]; max_uses?: number }>;
+    expect(tools.every((t) => t.blocked_domains?.includes('linkedin.com'))).toBe(true);
+    expect(tools.find((t) => t.name === 'web_search')?.max_uses).toBe(2);
+    expect(bodies[0]!.model).toBe('claude-haiku-5-5');
+    expect(String((bodies[0]!.messages as Array<{ content: string }>)[0]!.content)).toContain('<officine>');
+    expect(r.usage.map((u) => u.purpose)).toEqual(['enrich_research', 'enrich_extract']);
+    expect(r.usage[0]!.costUsd).toBeCloseTo(claudeCostUsd('claude-haiku-5-5', 6000, 500, 1), 8);
+
+    const hook = await writeHook(client, { target, facts: r.facts }, {});
+    expect(bodies[2]!.model).toBe('claude-sonnet-5-5');
+    expect(hook.icebreaker).toContain('reprise');
+    expect(hook.usage.purpose).toBe('enrich_write');
+  });
+
+  it('prices calls from the official rates (web search 0.01 USD)', () => {
+    expect(claudeCostUsd('claude-haiku-5-5', 100_000, 0, 0)).toBeCloseTo(0.01, 6);
+    expect(claudeCostUsd('claude-haiku-5-5', 200_000, 0, 0)).toBeCloseTo(0.1, 6); // > 100k: 0.50 USD/MTok tier
+    expect(claudeCostUsd('claude-sonnet-5-5', 0, 1_000_000, 0)).toBeCloseTo(10);
+    expect(claudeCostUsd('claude-haiku-5-5', 0, 0, 3)).toBeCloseTo(0.03);
+  });
+});

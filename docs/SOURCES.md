@@ -1316,3 +1316,18 @@
   - **Haiku 5.5** pour la classification des posts : structured outputs (enum de catégories, score, justification courte), `effort: "low"`, traitement nocturne en Batch.
   - **Sonnet 5.5** pour la génération d'icebreaker et d'accroche : structured outputs `{icebreaker, accroche}`, prompt système stable mis en cache, Batch si la génération précède la file de validation humaine.
   - Journaliser `usage` pour suivre le coût réel.
+
+
+### Claude (Anthropic) — enrichissement (ADR 0010)
+- **Statut** : ✅ vérifié le 27/11/2026 sur platform.claude.com (pages pricing, web-search-tool, web-fetch-tool).
+- **Accès** : clé API (console Anthropic), saisie chiffrée dans Connecteurs → Claude. Test de la clé par `GET /v1/models`, gratuit et en lecture seule.
+- **SDK** : `@anthropic-ai/sdk` 1.8.0 (épinglé).
+- **Outils serveur** : `web_search_20250305` (`max_uses`, `blocked_domains: linkedin.com`, `user_location` FR) et `web_fetch_20250910` (`max_uses` 3, même blocage). Les versions `_20260209` et suivantes ajoutent le filtrage dynamique ; la documentation ne donne pas de tableau des versions par modèle (À VÉRIFIER avant d'en changer).
+- **Tarifs** (27/11/2026) :
+  - Haiku 5.5 : 0,10 $ / 0,50 $ par million de tokens, puis 0,50 $ / 2,50 $ au-delà de 100 000 tokens en entrée ;
+  - Sonnet 5.5 : 2 $ / 10 $ ;
+  - Opus 5.5 : 4 $ / 20 $ ;
+  - recherche web : **10 $ pour 1 000 recherches**, plus les tokens des résultats ;
+  - web fetch : **aucun frais d'outil**, seulement les tokens.
+- **Batch API** : compatible avec ces outils, mais la remise de 50 % sur les frais de recherche n'est pas documentée (non utilisé pour l'instant).
+- **Garde-fous** : faits sans URL réellement consultée écartés, budget mensuel, cache de 90 jours, contenu web traité comme une donnée.

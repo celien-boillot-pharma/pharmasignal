@@ -10,6 +10,7 @@ import {
   contacts,
   listMemberships,
   lists,
+  latestEnrichments,
   preparePushBatch,
   pushBatches,
   pushItems,
@@ -17,7 +18,7 @@ import {
   suppressionEntries,
   users,
 } from '@pg/db';
-import { HARD_BLOCK_LISTS, validateVariables, type LemlistVariables } from '@pg/shared';
+import { HARD_BLOCK_LISTS, validateVariables, type EnrichmentFact, type LemlistVariables } from '@pg/shared';
 import type { Env } from '../env.js';
 import { ALL, EDITORS } from './roles.js';
 
@@ -137,6 +138,7 @@ export const pushRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app, { env
       .innerJoin(contacts, eq(contacts.id, pushItems.contactId))
       .where(eq(pushItems.batchId, req.params.id))
       .orderBy(pushItems.excluded, sql`(${pushItems.variables}->>'score')::int desc`);
+    const enrich = await latestEnrichments(app.db, [...new Set(items.map((i) => i.organizationId))]);
     return {
       ...batch.b,
       listName: batch.listName,
@@ -145,7 +147,14 @@ export const pushRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app, { env
       dailyCap: DAILY_CAP_PER_CAMPAIGN,
       items: items.map((it) => {
         const v = it.variables as LemlistVariables;
-        return { ...it, issues: validateVariables(v, v.signalEvidence, it.emailStatus) };
+        const e = enrich.get(it.organizationId);
+        const facts = ((e?.facts ?? []) as EnrichmentFact[]).filter((f) => f.kept);
+        // Numbers quoted from kept, sourced facts are verifiable (anti-hallucination check, §9.2).
+        return {
+          ...it,
+          enrichment: e ? { id: e.id, status: e.status, factsKept: facts.length, hasHook: !!e.hook, finishedAt: e.finishedAt } : null,
+          issues: validateVariables(v, `${v.signalEvidence ?? ''} ${facts.map((f) => f.text).join(' ')}`, it.emailStatus),
+        };
       }),
     };
   });

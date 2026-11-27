@@ -24,6 +24,7 @@ interface Scenario {
   lemlistCampaignId: string | null;
   dailyCap: number;
   cooldownDays: number;
+  enrich: boolean;
   lastRunAt: string | null;
   lastRunSummary: { matched: number; handled: number; skippedCap: number; batchId: string | null; mode: ScenarioMode } | null;
   createdByName: string | null;
@@ -43,7 +44,7 @@ interface ScenarioEvent {
   city: string | null;
   contactName: string | null;
 }
-type Draft = { id?: string; name: string; description: string; condition: GroupNode; mode: ScenarioMode; lemlistCampaignId: string | null; dailyCap: number; cooldownDays: number; enabled: boolean };
+type Draft = { id?: string; name: string; description: string; condition: GroupNode; mode: ScenarioMode; lemlistCampaignId: string | null; dailyCap: number; cooldownDays: number; enabled: boolean; enrich: boolean };
 
 const MODE_TONE: Record<ScenarioMode, 'neutral' | 'cold' | 'brand'> = { shadow: 'neutral', manual: 'cold', semi_auto: 'brand' };
 const ACTION_LABEL: Record<ScenarioEvent['action'], string> = {
@@ -53,15 +54,15 @@ const ACTION_LABEL: Record<ScenarioEvent['action'], string> = {
   skipped_cap: 'Plafond atteint',
 };
 
-const blank = (): Draft => ({ name: '', description: '', condition: emptyGroup('and'), mode: 'shadow', lemlistCampaignId: null, dailyCap: 20, cooldownDays: 90, enabled: false });
+const blank = (): Draft => ({ name: '', description: '', condition: emptyGroup('and'), mode: 'shadow', lemlistCampaignId: null, dailyCap: 20, cooldownDays: 90, enabled: false, enrich: false });
 
 /** The pipeline, step by step, as the user configures it. Enrichment arrives in phase 2. */
 function Pipeline({ d, campaignName }: { d: Draft; campaignName: string | null }) {
   const steps: Array<{ label: string; on: boolean; hint: string }> = [
     { label: 'Conditions', on: true, hint: 'Signaux, score, zone…' },
     { label: 'Liste du scénario', on: d.mode !== 'shadow', hint: 'Blacklists exclues, titulaire joignable' },
-    { label: 'Enrichissement', on: false, hint: 'Bientôt (étape 2)' },
-    { label: 'Accroche personnalisée', on: d.mode === 'semi_auto', hint: 'Signal + preuve' },
+    { label: 'Enrichissement Claude', on: d.enrich && d.mode !== 'shadow', hint: d.enrich ? 'Faits publics sourcés + accroche, dans le budget du mois' : 'Désactivé pour ce scénario' },
+    { label: d.enrich ? 'Accroche 100 % personnalisée' : 'Accroche (modèle)', on: d.mode === 'semi_auto', hint: d.enrich ? 'Rédigée à partir des faits sourcés' : 'Modèle basé sur le signal et sa preuve' },
     { label: d.mode === 'semi_auto' ? `Lot à valider${campaignName ? ` · ${campaignName}` : ''}` : 'Lot à valider', on: d.mode === 'semi_auto', hint: 'Vous validez dans Envois' },
   ];
   return (
@@ -186,6 +187,13 @@ function ScenarioEditor({ open, onOpenChange, initial }: { open: boolean; onOpen
           </div>
           <label className="flex items-center justify-between gap-3 text-[13px] md:col-span-3">
             <span>
+              Enrichir avec Claude
+              <span className="block text-[11px] text-muted">Pour chaque officine traitée : faits publics sourcés + accroche personnalisée, appliquée au lot à valider. Quelques centimes par officine, dans le budget du mois.</span>
+            </span>
+            <Switch checked={d.enrich} onChange={(v) => setD({ ...d, enrich: v })} label="Enrichir avec Claude" />
+          </label>
+          <label className="flex items-center justify-between gap-3 text-[13px] md:col-span-3">
+            <span>
               Actif
               <span className="block text-[11px] text-muted">S’exécute après chaque synchronisation (toutes les 4 h et sur les événements temps réel).</span>
             </span>
@@ -277,7 +285,7 @@ export function ScenariosPage() {
   const [editing, setEditing] = useState<Draft | null>(null);
   const [journal, setJournal] = useState<Scenario | null>(null);
 
-  const toDraft = (s: Scenario): Draft => ({ id: s.id, name: s.name, description: s.description, condition: s.condition, mode: s.mode, lemlistCampaignId: s.lemlistCampaignId, dailyCap: s.dailyCap, cooldownDays: s.cooldownDays, enabled: s.enabled });
+  const toDraft = (s: Scenario): Draft => ({ id: s.id, name: s.name, description: s.description, condition: s.condition, mode: s.mode, lemlistCampaignId: s.lemlistCampaignId, dailyCap: s.dailyCap, cooldownDays: s.cooldownDays, enabled: s.enabled, enrich: s.enrich });
   const toggle = useMutation({
     mutationFn: (s: Scenario) => {
       const { id, ...body } = { ...toDraft(s), enabled: !s.enabled };

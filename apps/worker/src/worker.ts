@@ -5,7 +5,7 @@
 import { createServer } from 'node:http';
 import PgBoss from 'pg-boss';
 import { eq, sql } from 'drizzle-orm';
-import { connectors, createDb, runConnectorSync, scores, systemState } from '@pg/db';
+import { claimEnrichments, connectors, createDb, runConnectorSync, runEnrichment, scores, systemState } from '@pg/db';
 import { SNAPSHOT_QUEUE, syncQueue } from './jobs.js';
 
 const DATABASE_URL = process.env.DATABASE_URL;
@@ -68,6 +68,23 @@ await boss.work(SNAPSHOT_QUEUE, async () => {
 
 await reconcile();
 const timer = setInterval(() => reconcile().catch((e) => console.error('[reconcile]', e)), 60_000);
+
+// Enrichment queue (ADR 0010): rows `queued` in `enrichments`, claimed atomically, run one by one (budget checked per run).
+let enriching = false;
+const enrichTimer = setInterval(async () => {
+  if (enriching) return;
+  enriching = true;
+  try {
+    for (const id of await claimEnrichments(db, 3)) {
+      const r = await runEnrichment(db, id, { masterKey: MASTER_KEY as string });
+      console.log(`[enrich] ${id} → ${r.status} (${r.costUsd.toFixed(4)} USD)`);
+    }
+  } catch (e) {
+    console.error('[enrich]', (e as Error).message);
+  } finally {
+    enriching = false;
+  }
+}, 10_000);
 // Local health endpoint (CLAUDE.md §12) — bound to loopback only.
 const health = createServer((req, res) => {
   res.writeHead(req.url === '/health' ? 200 : 404, { 'content-type': 'application/json' });
@@ -78,6 +95,7 @@ console.log('Worker prêt : synchronisations planifiées actives.');
 
 const stop = async (): Promise<void> => {
   clearInterval(timer);
+  clearInterval(enrichTimer);
   health.close();
   await db.delete(systemState).where(eq(systemState.key, 'worker')).catch(() => {});
   await boss.stop({ graceful: true, timeout: 20_000 });
