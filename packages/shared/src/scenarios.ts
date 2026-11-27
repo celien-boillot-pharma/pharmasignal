@@ -8,21 +8,27 @@ import { rootConditionSchema, type ConditionNode } from './dsl.js';
  * - shadow    : records what it WOULD do; changes nothing.
  * - manual    : feeds the scenario's list; a human enriches and prepares the batch.
  * - semi_auto : also prepares a batch « à valider » (pending_review); a human approves it.
- * The « auto » mode (push without per-batch approval) is NOT available yet: it requires a change of CLAUDE.md §0.5.
+ * - auto      : also approves and pushes the batch itself, ONLY under a triple lock (ADR 0011): server variable
+ *               AUTO_PUSH_ENABLED=true, global switch on (Administration), scenario set to Auto by an Admin.
+ *               Rows that fail a check (validation error, missing enrichment) go to a batch « à valider » instead.
  */
 
-export const SCENARIO_MODES = ['shadow', 'manual', 'semi_auto'] as const;
+export const SCENARIO_MODES = ['shadow', 'manual', 'semi_auto', 'auto'] as const;
 export type ScenarioMode = (typeof SCENARIO_MODES)[number];
 export const SCENARIO_MODE_LABELS: Record<ScenarioMode, string> = {
   shadow: 'Fantôme',
   manual: 'Manuel',
   semi_auto: 'Semi-auto',
+  auto: 'Auto',
 };
 export const SCENARIO_MODE_HELP: Record<ScenarioMode, string> = {
   shadow: 'Montre ce que le scénario aurait fait, sans rien changer. Idéal pour régler les conditions.',
   manual: 'Remplit la liste du scénario ; vous enrichissez et préparez l’envoi vous-même.',
   semi_auto: 'Prépare aussi le lot d’envoi « à valider » : vous n’avez plus qu’à relire et valider.',
+  auto: 'Envoie seul dans la campagne, sous triple verrou (serveur, interrupteur général, Admin). Ce qui ne passe pas les contrôles part en revue humaine.',
 };
+/** Max accounts per day for an « Auto » scenario (deliverability, blast radius). */
+export const AUTO_DAILY_CAP_MAX = 50;
 
 export const scenarioInputSchema = z
   .object({
@@ -39,10 +45,11 @@ export const scenarioInputSchema = z
     /** Enrich each handled pharmacy with Claude (sourced facts + accroche), within the monthly budget. */
     enrich: z.boolean().default(false),
   })
-  .refine((s) => s.mode !== 'semi_auto' || !!s.lemlistCampaignId, { message: 'Choisissez la campagne lemlist pour le mode semi-auto.', path: ['lemlistCampaignId'] });
+  .refine((s) => !['semi_auto', 'auto'].includes(s.mode) || !!s.lemlistCampaignId, { message: 'Choisissez la campagne lemlist pour ce mode.', path: ['lemlistCampaignId'] })
+  .refine((s) => s.mode !== 'auto' || s.dailyCap <= AUTO_DAILY_CAP_MAX, { message: `En mode Auto, ${AUTO_DAILY_CAP_MAX} officines par jour au maximum.`, path: ['dailyCap'] });
 export type ScenarioInput = z.infer<typeof scenarioInputSchema>;
 
-export type ScenarioEventAction = 'would_handle' | 'added' | 'batch_prepared' | 'skipped_cap';
+export type ScenarioEventAction = 'would_handle' | 'added' | 'batch_prepared' | 'skipped_cap' | 'auto_pushed' | 'sent_to_review';
 
 let i = 0;
 const id = (): string => `sc${i++}`;

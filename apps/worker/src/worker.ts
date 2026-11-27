@@ -5,7 +5,7 @@
 import { createServer } from 'node:http';
 import PgBoss from 'pg-boss';
 import { eq, sql } from 'drizzle-orm';
-import { claimEnrichments, connectors, createDb, runConnectorSync, runEnrichment, scores, systemState } from '@pg/db';
+import { claimEnrichments, connectors, createDb, processAutoBatches, runConnectorSync, runEnrichment, scores, systemState } from '@pg/db';
 import { SNAPSHOT_QUEUE, syncQueue } from './jobs.js';
 
 const DATABASE_URL = process.env.DATABASE_URL;
@@ -85,6 +85,22 @@ const enrichTimer = setInterval(async () => {
     enriching = false;
   }
 }, 10_000);
+
+// « Auto » scenarios (ADR 0011): approve + push their batches, only when the triple lock is open.
+let autoRunning = false;
+const autoTimer = setInterval(async () => {
+  if (autoRunning) return;
+  autoRunning = true;
+  try {
+    for (const r of await processAutoBatches(db, { masterKey: MASTER_KEY as string })) {
+      if (r.outcome !== 'waiting_locks' && r.outcome !== 'waiting_enrichment') console.log(`[auto] lot ${r.batchId} → ${r.outcome}${r.pushed !== undefined ? ` (${r.pushed} poussés, ${r.sentToReview ?? 0} en revue)` : ''}${r.message ? ` — ${r.message}` : ''}`);
+    }
+  } catch (e) {
+    console.error('[auto]', (e as Error).message);
+  } finally {
+    autoRunning = false;
+  }
+}, 60_000);
 // Local health endpoint (CLAUDE.md §12) — bound to loopback only.
 const health = createServer((req, res) => {
   res.writeHead(req.url === '/health' ? 200 : 404, { 'content-type': 'application/json' });
@@ -96,6 +112,7 @@ console.log('Worker prêt : synchronisations planifiées actives.');
 const stop = async (): Promise<void> => {
   clearInterval(timer);
   clearInterval(enrichTimer);
+  clearInterval(autoTimer);
   health.close();
   await db.delete(systemState).where(eq(systemState.key, 'worker')).catch(() => {});
   await boss.stop({ graceful: true, timeout: 20_000 });

@@ -292,7 +292,8 @@ describe.skipIf(!hasDb)('API (integration, local dev DB)', () => {
     const pushed = await app.inject({ method: 'POST', url: `/api/push-batches/${batchId}/push`, headers: h });
     expect(pushed.statusCode).toBe(200);
     expect(pushed.json().dryRun).toBe(true);
-    expect(pushed.json().pushed).toBeGreaterThan(0);
+    // Pushed, or deferred by the daily cap per campaign when the test already ran many times today.
+    expect(pushed.json().pushed + pushed.json().deferred).toBeGreaterThan(0);
 
     await app.inject({ method: 'DELETE', url: `/api/lists/${listId}`, headers: h });
   });
@@ -396,7 +397,27 @@ describe.skipIf(!hasDb)('scenarios API (integration, local dev DB)', () => {
       expect(enrich.statusCode).toBe(400);
       expect(enrich.json().error).toBe('not_configured');
     }
-    await db.update(users).set({ isActive: false }).where(eq(users.email, email));
+    // Auto mode (ADR 0011): only an Admin can set it; readers cannot touch the global switch; growth can always pause.
+    const gEmail = `growth-${RUN}@example.test`;
+    await app.inject({ method: 'POST', url: '/api/admin/users', headers: h, payload: { email: gEmail, name: 'Growth', role: 'growth', password: 'Growth-6543210' } });
+    const growth = await login(gEmail, 'Growth-6543210');
+    const gh = { cookie: growth.cookie, origin, 'x-csrf-token': growth.csrf };
+    const autoBody = { name: `Auto ${RUN}`, condition, mode: 'auto', lemlistCampaignId: 'cam_mock_generic', dailyCap: 10 };
+    const denied = await app.inject({ method: 'POST', url: '/api/scenarios', headers: gh, payload: autoBody });
+    expect(denied.statusCode).toBe(403);
+    expect(denied.json().error).toBe('auto_admin_only');
+    const auto = await app.inject({ method: 'POST', url: '/api/scenarios', headers: h, payload: autoBody });
+    expect(auto.statusCode).toBe(200);
+    const autoId = auto.json().id as string;
+    expect((await app.inject({ method: 'PUT', url: `/api/scenarios/${autoId}`, headers: gh, payload: { ...autoBody, mode: 'semi_auto' } })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'POST', url: `/api/scenarios/${autoId}/pause`, headers: gh })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'PUT', url: '/api/automation', headers: { cookie: reader.cookie, origin, 'x-csrf-token': reader.csrf }, payload: { enabled: true } })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'PUT', url: '/api/automation', headers: gh, payload: { enabled: true } })).statusCode).toBe(403);
+    const state = (await app.inject({ method: 'GET', url: '/api/automation', headers: h })).json();
+    expect(state).toHaveProperty('envEnabled');
+    expect((await app.inject({ method: 'DELETE', url: `/api/scenarios/${autoId}`, headers: h })).statusCode).toBe(200);
+
+    await db.update(users).set({ isActive: false }).where(inArray(users.email, [email, gEmail]));
   });
 });
 

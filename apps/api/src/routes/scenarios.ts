@@ -2,6 +2,8 @@ import { and, desc, eq, gte, isNull, sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import {
+  autoBatchesToday,
+  automationState,
   contacts,
   createScenario,
   deleteScenario,
@@ -11,12 +13,13 @@ import {
   scenarioEvents,
   scenarioListDefinition,
   scenarios,
+  setAutomationEnabled,
   updateScenario,
   users,
 } from '@pg/db';
 import { rootConditionSchema, SCENARIO_TEMPLATES, scenarioInputSchema, type ScenarioInput } from '@pg/shared';
 import type { Env } from '../env.js';
-import { ALL, EDITORS } from './roles.js';
+import { ADMINS, ALL, EDITORS } from './roles.js';
 
 /** Scenarios (ADR 0009): built by growth users; they never push, at most prepare a batch « à valider ». */
 export const scenarioRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app, { env }) => {
@@ -47,7 +50,10 @@ export const scenarioRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app, {
     previewList(app.db, scenarioListDefinition(req.body.condition), 10),
   );
 
-  app.post('/api/scenarios', { config: { auth: EDITORS }, schema: { body: scenarioInputSchema } }, async (req) => {
+  const AUTO_ADMIN_ONLY = { error: 'auto_admin_only', message: 'Seul un Admin peut confier un scénario au mode Auto (ou modifier un scénario Auto).' };
+
+  app.post('/api/scenarios', { config: { auth: EDITORS }, schema: { body: scenarioInputSchema } }, async (req, reply) => {
+    if (req.body.mode === 'auto' && req.user!.role !== 'admin') return reply.code(403).send(AUTO_ADMIN_ONLY);
     const id = await createScenario(app.db, req.body as ScenarioInput, req.user!.id);
     await app.audit(req, 'scenario.create', 'scenario', id, null, req.body);
     return { id };
@@ -56,6 +62,7 @@ export const scenarioRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app, {
   app.put('/api/scenarios/:id', { config: { auth: EDITORS }, schema: { params: idParam, body: scenarioInputSchema } }, async (req, reply) => {
     const before = await load(req.params.id);
     if (!before) return reply.code(404).send({ error: 'not_found', message: 'Scénario introuvable.' });
+    if ((req.body.mode === 'auto' || before.mode === 'auto') && req.user!.role !== 'admin') return reply.code(403).send(AUTO_ADMIN_ONLY);
     await updateScenario(app.db, req.params.id, req.body as ScenarioInput);
     await app.audit(req, 'scenario.update', 'scenario', req.params.id, { mode: before.mode, enabled: before.enabled, condition: before.condition, lemlistCampaignId: before.lemlistCampaignId, dailyCap: before.dailyCap }, req.body);
     return { ok: true };
@@ -97,5 +104,28 @@ export const scenarioRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app, {
       .where(and(eq(scenarioEvents.scenarioId, req.params.id), gte(scenarioEvents.createdAt, new Date(Date.now() - 90 * 86_400_000))))
       .orderBy(desc(scenarioEvents.createdAt))
       .limit(300);
+  });
+
+  /** Anyone who can edit can PAUSE a scenario (incl. Auto): stopping is always allowed. */
+  app.post('/api/scenarios/:id/pause', { config: { auth: EDITORS }, schema: { params: idParam } }, async (req, reply) => {
+    const before = await load(req.params.id);
+    if (!before) return reply.code(404).send({ error: 'not_found', message: 'Scénario introuvable.' });
+    await app.db.update(scenarios).set({ enabled: false }).where(eq(scenarios.id, req.params.id));
+    await app.audit(req, 'scenario.pause', 'scenario', req.params.id, { enabled: before.enabled }, { enabled: false });
+    return { ok: true };
+  });
+
+  // ─── Global switch for « Auto » scenarios (ADR 0011) ───────────────────────
+  app.get('/api/automation', { config: { auth: ALL } }, async () => ({
+    ...(await automationState(app.db, { AUTO_PUSH_ENABLED: env.AUTO_PUSH_ENABLED })),
+    lemlistDryRun: env.LEMLIST_DRY_RUN !== 'false',
+    autoBatchesToday: await autoBatchesToday(app.db),
+  }));
+
+  app.put('/api/automation', { config: { auth: ADMINS }, schema: { body: z.object({ enabled: z.boolean() }) } }, async (req) => {
+    const before = await automationState(app.db, { AUTO_PUSH_ENABLED: env.AUTO_PUSH_ENABLED });
+    await setAutomationEnabled(app.db, req.body.enabled, req.user!.email);
+    await app.audit(req, 'automation.switch', 'system', 'automation', { enabled: before.globalEnabled }, { enabled: req.body.enabled });
+    return { ok: true };
   });
 };

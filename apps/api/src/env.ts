@@ -9,6 +9,7 @@ const envSchema = z.object({
   MASTER_KEY_ID: z.string().default('k1'),
   LEMLIST_DRY_RUN: z.enum(['true', 'false']).default('true'),
   HUBSPOT_WRITE_DRY_RUN: z.enum(['true', 'false']).default('true'),
+  AUTO_PUSH_ENABLED: z.enum(['true', 'false']).default('false'),
 });
 
 export type Env = z.infer<typeof envSchema>;

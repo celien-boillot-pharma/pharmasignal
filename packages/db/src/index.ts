@@ -22,3 +22,4 @@ export * from './inbound-service.js';
 export * from './push-service.js';
 export * from './scenario-service.js';
 export * from './enrichment-service.js';
+export * from './auto-service.js';

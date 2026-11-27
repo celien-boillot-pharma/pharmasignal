@@ -31,6 +31,7 @@ interface BatchRow {
   included: number;
   pushed: number;
   dryRun: boolean;
+  autoApproved?: boolean;
   createdAt: string;
   approvedAt: string | null;
   createdBy: string | null;
@@ -53,6 +54,8 @@ interface BatchDetail {
   listId: string | null;
   listName: string | null;
   approverName: string | null;
+  autoApproved: boolean;
+  scenarioId: string | null;
   approvedAt: string | null;
   createdAt: string;
   campaign: { id: string; name: string; steps?: number } | null;
@@ -95,7 +98,7 @@ export function PushesPage() {
               <tbody className="divide-y divide-border">
                 {rows.map((b) => (
                   <tr key={b.id} className="hover:bg-panel-2">
-                    <td className="px-4 py-2.5"><Badge tone={STATUS[b.status].tone}>{STATUS[b.status].label}</Badge>{b.dryRun && <Badge className="ml-1">simulation</Badge>}</td>
+                    <td className="px-4 py-2.5"><Badge tone={STATUS[b.status].tone}>{STATUS[b.status].label}</Badge>{b.dryRun && <Badge className="ml-1">simulation</Badge>}{b.autoApproved && <Badge tone="hot" className="ml-1">auto</Badge>}</td>
                     <td className="px-4 py-2.5 font-medium">{b.listName ?? '—'}</td>
                     <td className="px-4 py-2.5 text-muted">{b.campaignName}</td>
                     <td className="tabular px-4 py-2.5 text-right">{b.status === 'pushed' || b.status === 'partially_failed' ? `${b.pushed} / ${b.included}` : b.included}<span className="text-muted"> / {b.itemCount}</span></td>
@@ -241,6 +244,7 @@ export function PushReviewPage({ id }: { id: string }) {
           <p className="mt-0.5 text-[13px] text-muted">
             → {b.campaign?.name} · préparé le {fmtDateTime(b.createdAt)}
             {b.approverName && ` · validé par ${b.approverName} le ${fmtDateTime(b.approvedAt)}`}
+            {b.autoApproved && ` · validé automatiquement par un scénario Auto le ${fmtDateTime(b.approvedAt)}`}
           </p>
           <div className="mt-2"><Stepper status={b.status} /></div>
         </div>

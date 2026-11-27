@@ -55,7 +55,7 @@ export interface ScenarioRunSummary {
   mode: ScenarioMode;
 }
 
-const REAL_ACTIONS = ['added', 'batch_prepared'] as const;
+const REAL_ACTIONS = ['added', 'batch_prepared'] as const; // auto_pushed / sent_to_review follow a batch_prepared
 
 export async function runScenario(db: Db, scenarioId: string, opts: { dryRun: boolean; now?: Date }): Promise<ScenarioRunSummary> {
   const now = opts.now ?? new Date();
@@ -87,9 +87,10 @@ export async function runScenario(db: Db, scenarioId: string, opts: { dryRun: bo
   const summary: ScenarioRunSummary = { matched: members.length, handled: handle.length, skippedCap: fresh.length - handle.length, batchId: null, mode };
 
   if (handle.length) {
-    if (mode === 'semi_auto') {
+    if (mode === 'semi_auto' || mode === 'auto') {
       if (!sc.lemlistCampaignId) throw new Error('Campagne lemlist manquante');
-      const batch = await preparePushBatch(db, { listId: sc.listId, orgIds: handle.map((h) => h.orgId), lemlistCampaignId: sc.lemlistCampaignId, createdBy: sc.createdBy, dryRun: opts.dryRun });
+      // Auto: the batch is approved and pushed later by `processAutoBatches`, only under the triple lock (ADR 0011).
+      const batch = await preparePushBatch(db, { listId: sc.listId, orgIds: handle.map((h) => h.orgId), lemlistCampaignId: sc.lemlistCampaignId, createdBy: sc.createdBy, dryRun: opts.dryRun, scenarioId: sc.id });
       summary.batchId = batch.id;
       await db.insert(scenarioEvents).values(handle.map((h) => ({ scenarioId: sc.id, organizationId: h.orgId, contactId: h.contactId, mode, action: 'batch_prepared' as const, batchId: batch.id, createdAt: now })));
     } else {

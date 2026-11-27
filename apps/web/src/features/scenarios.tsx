@@ -1,8 +1,8 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { ArrowRight, Eye, History, Pencil, Play, Plus, ShieldCheck, Sparkles, Trash2, Workflow } from 'lucide-react';
+import { ArrowRight, Eye, History, Lock, Pause, Pencil, Play, Plus, ShieldCheck, Sparkles, Trash2, Unlock, Workflow } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { describeCondition, emptyGroup, SCENARIO_MODE_HELP, SCENARIO_MODE_LABELS, SCENARIO_MODES, scenarioInputSchema, type ConditionNode, type GroupNode, type ScenarioMode, type ScenarioTemplate } from '@pg/shared';
+import { AUTO_DAILY_CAP_MAX, describeCondition, emptyGroup, SCENARIO_MODE_HELP, SCENARIO_MODE_LABELS, SCENARIO_MODES, scenarioInputSchema, type ConditionNode, type GroupNode, type ScenarioMode, type ScenarioTemplate } from '@pg/shared';
 import { ConditionBuilder, useDescribe } from '@/components/ConditionBuilder';
 import { Sheet, Switch, useConfirm } from '@/components/primitives';
 import { Badge, Button, Card, EmptyState, ErrorState, Input, Label, PageHeader, Select, Skeleton, TemperatureBadge, Tooltip, useToast } from '@/components/ui';
@@ -36,7 +36,7 @@ interface ScenarioEvent {
   id: string;
   createdAt: string;
   mode: ScenarioMode;
-  action: 'would_handle' | 'added' | 'batch_prepared' | 'skipped_cap';
+  action: 'would_handle' | 'added' | 'batch_prepared' | 'skipped_cap' | 'auto_pushed' | 'sent_to_review';
   batchId: string | null;
   detail: string | null;
   organizationId: string;
@@ -46,13 +46,74 @@ interface ScenarioEvent {
 }
 type Draft = { id?: string; name: string; description: string; condition: GroupNode; mode: ScenarioMode; lemlistCampaignId: string | null; dailyCap: number; cooldownDays: number; enabled: boolean; enrich: boolean };
 
-const MODE_TONE: Record<ScenarioMode, 'neutral' | 'cold' | 'brand'> = { shadow: 'neutral', manual: 'cold', semi_auto: 'brand' };
+const MODE_TONE: Record<ScenarioMode, 'neutral' | 'cold' | 'brand' | 'hot'> = { shadow: 'neutral', manual: 'cold', semi_auto: 'brand', auto: 'hot' };
 const ACTION_LABEL: Record<ScenarioEvent['action'], string> = {
   would_handle: 'Aurait été traitée',
   added: 'Ajoutée à la liste',
   batch_prepared: 'Lot à valider préparé',
   skipped_cap: 'Plafond atteint',
+  auto_pushed: 'Envoyée automatiquement',
+  sent_to_review: 'Envoyée en revue humaine',
 };
+
+interface Automation {
+  envEnabled: boolean;
+  globalEnabled: boolean;
+  updatedAt: string | null;
+  updatedBy: string | null;
+  lemlistDryRun: boolean;
+  autoBatchesToday: number;
+}
+const useAutomation = () => useQuery({ queryKey: ['automation'], queryFn: () => api<Automation>('/api/automation') });
+
+/** The three locks of the Auto mode, always visible (ADR 0011). */
+function AutomationBanner() {
+  const { can } = useAuth();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const q = useAutomation();
+  const sw = useMutation({
+    mutationFn: (enabled: boolean) => api('/api/automation', { method: 'PUT', body: { enabled } }),
+    onSuccess: (_r, enabled) => {
+      toast(enabled ? 'Envois automatiques autorisés.' : 'Envois automatiques coupés : les lots Auto attendent désormais une validation humaine.');
+      qc.invalidateQueries({ queryKey: ['automation'] });
+    },
+    onError: (e) => toast(e.message, 'error'),
+  });
+  const a = q.data;
+  if (!a) return null;
+  const open = a.envEnabled && a.globalEnabled;
+  const LockChip = ({ on, label, hint }: { on: boolean; label: string; hint: string }) => (
+    <Tooltip content={hint}>
+      <span className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] ${on ? 'border-brand/40 bg-brand-soft text-brand' : 'border-border text-muted'}`}>
+        {on ? <Unlock size={11} /> : <Lock size={11} />} {label}
+      </span>
+    </Tooltip>
+  );
+  return (
+    <div className={`mb-4 flex flex-wrap items-center gap-3 rounded-lg border px-3 py-2 text-[12px] ${open ? 'border-hot/40 bg-hot-soft' : 'border-border bg-panel'}`}>
+      <span className="font-semibold">Envois automatiques (mode Auto) :</span>
+      <LockChip on={a.envEnabled} label="Serveur" hint="Variable AUTO_PUSH_ENABLED=true sur le serveur (réglée par la personne qui l’exploite)." />
+      <LockChip on={a.globalEnabled} label="Interrupteur général" hint={a.updatedBy ? `Dernier changement par ${a.updatedBy}` : 'Réservé aux Admins'} />
+      <span className="text-muted">+ scénario réglé sur Auto par un Admin</span>
+      <span className="text-muted">· {open ? `actifs${a.lemlistDryRun ? ' (simulation : LEMLIST_DRY_RUN)' : ''}` : 'coupés : les lots Auto attendent une validation humaine'} · {a.autoBatchesToday} lot(s) auto aujourd’hui</span>
+      {can('admin') && (
+        <span className="ml-auto flex items-center gap-2">
+          Interrupteur général
+          <Switch
+            checked={a.globalEnabled}
+            label="Interrupteur général des envois automatiques"
+            onChange={async (v) => {
+              if (!v || (await confirm({ title: 'Autoriser les envois automatiques ?', description: 'Les scénarios en mode Auto valideront et enverront eux-mêmes leurs lots dans lemlist, dans leur plafond quotidien, avec tous les contrôles habituels. Vous pourrez couper à tout moment ici.', confirmLabel: 'Autoriser' })))
+                sw.mutate(v);
+            }}
+          />
+        </span>
+      )}
+    </div>
+  );
+}
 
 const blank = (): Draft => ({ name: '', description: '', condition: emptyGroup('and'), mode: 'shadow', lemlistCampaignId: null, dailyCap: 20, cooldownDays: 90, enabled: false, enrich: false });
 
@@ -62,8 +123,10 @@ function Pipeline({ d, campaignName }: { d: Draft; campaignName: string | null }
     { label: 'Conditions', on: true, hint: 'Signaux, score, zone…' },
     { label: 'Liste du scénario', on: d.mode !== 'shadow', hint: 'Blacklists exclues, titulaire joignable' },
     { label: 'Enrichissement Claude', on: d.enrich && d.mode !== 'shadow', hint: d.enrich ? 'Faits publics sourcés + accroche, dans le budget du mois' : 'Désactivé pour ce scénario' },
-    { label: d.enrich ? 'Accroche 100 % personnalisée' : 'Accroche (modèle)', on: d.mode === 'semi_auto', hint: d.enrich ? 'Rédigée à partir des faits sourcés' : 'Modèle basé sur le signal et sa preuve' },
-    { label: d.mode === 'semi_auto' ? `Lot à valider${campaignName ? ` · ${campaignName}` : ''}` : 'Lot à valider', on: d.mode === 'semi_auto', hint: 'Vous validez dans Envois' },
+    { label: d.enrich ? 'Accroche 100 % personnalisée' : 'Accroche (modèle)', on: d.mode === 'semi_auto' || d.mode === 'auto', hint: d.enrich ? 'Rédigée à partir des faits sourcés' : 'Modèle basé sur le signal et sa preuve' },
+    d.mode === 'auto'
+      ? { label: `Envoi automatique${campaignName ? ` · ${campaignName}` : ''}`, on: true, hint: 'Sous triple verrou ; les lignes douteuses partent en revue humaine' }
+      : { label: d.mode === 'semi_auto' ? `Lot à valider${campaignName ? ` · ${campaignName}` : ''}` : 'Lot à valider', on: d.mode === 'semi_auto', hint: 'Vous validez dans Envois' },
   ];
   return (
     <ol className="flex flex-wrap items-center gap-1.5 text-[12px]">
@@ -84,6 +147,7 @@ function ScenarioEditor({ open, onOpenChange, initial }: { open: boolean; onOpen
   const toast = useToast();
   const describe = useDescribe();
   const campaigns = useCampaigns();
+  const isAdmin = useAuth().can('admin');
   const [d, setD] = useState<Draft>(initial);
   useEffect(() => {
     if (open) setD(structuredClone(initial));
@@ -119,7 +183,7 @@ function ScenarioEditor({ open, onOpenChange, initial }: { open: boolean; onOpen
       onOpenChange={onOpenChange}
       width={860}
       title={d.id ? 'Modifier le scénario' : 'Nouveau scénario'}
-      description="Quand une officine remplit ces conditions, le scénario s’en occupe. Il n’envoie jamais rien seul : au plus, il prépare un lot que vous validez."
+      description={d.mode === 'auto' ? 'Mode Auto : le scénario valide et envoie lui-même ses lots, uniquement si les trois verrous sont ouverts. Les lignes douteuses partent en revue humaine.' : 'Quand une officine remplit ces conditions, le scénario s’en occupe. Hors mode Auto, il prépare au plus un lot que vous validez.'}
       footer={
         <>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>Annuler</Button>
@@ -156,16 +220,15 @@ function ScenarioEditor({ open, onOpenChange, initial }: { open: boolean; onOpen
                 type="button"
                 role="radio"
                 aria-checked={d.mode === m}
-                onClick={() => setD({ ...d, mode: m })}
-                className={`rounded-lg border p-3 text-left text-[13px] transition-colors ${d.mode === m ? 'border-brand bg-brand-soft' : 'border-border hover:bg-panel-2'}`}
+                disabled={(m === 'auto' || initial.mode === 'auto') && !isAdmin}
+                onClick={() => setD({ ...d, mode: m, dailyCap: m === 'auto' ? Math.min(d.dailyCap, AUTO_DAILY_CAP_MAX) : d.dailyCap })}
+                className={`rounded-lg border p-3 text-left text-[13px] transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${d.mode === m ? (m === 'auto' ? 'border-hot bg-hot-soft' : 'border-brand bg-brand-soft') : 'border-border hover:bg-panel-2'}`}
               >
                 <span className="font-semibold">{SCENARIO_MODE_LABELS[m]}</span>
                 <span className="mt-1 block text-[11px] text-muted">{SCENARIO_MODE_HELP[m]}</span>
+                {m === 'auto' && !isAdmin && <span className="mt-1 block text-[11px] text-muted">Réservé aux Admins.</span>}
               </button>
             ))}
-            <div className="rounded-lg border border-dashed border-border p-3 text-[13px] text-muted md:col-span-3">
-              <span className="font-semibold">Auto</span> — envoi sans validation de chaque lot : arrive à l’étape 3, avec plafond, interrupteur d’arrêt et journal d’audit.
-            </div>
           </div>
         </section>
 
@@ -179,7 +242,7 @@ function ScenarioEditor({ open, onOpenChange, initial }: { open: boolean; onOpen
           </div>
           <div>
             <Label>Maximum par jour</Label>
-            <Input type="number" min={1} max={200} className="w-28" value={d.dailyCap} onChange={(e) => setD({ ...d, dailyCap: Math.max(1, Number(e.target.value) || 1) })} />
+            <Input type="number" min={1} max={d.mode === 'auto' ? AUTO_DAILY_CAP_MAX : 200} className="w-28" value={d.dailyCap} onChange={(e) => setD({ ...d, dailyCap: Math.max(1, Number(e.target.value) || 1) })} />
           </div>
           <div>
             <Label>Ne pas retraiter avant (jours)</Label>
@@ -276,6 +339,7 @@ function JournalSheet({ scenario, onOpenChange }: { scenario: Scenario | null; o
 export function ScenariosPage() {
   const { can } = useAuth();
   const editor = can('admin', 'growth');
+  const isAdmin = can('admin');
   const qc = useQueryClient();
   const toast = useToast();
   const confirm = useConfirm();
@@ -305,6 +369,13 @@ export function ScenariosPage() {
     },
     onError: (e) => toast(e.message, 'error'),
   });
+  const pause = useMutation({
+    mutationFn: (id: string) => api(`/api/scenarios/${id}/pause`, { method: 'POST' }),
+    onSuccess: () => {
+      toast('Scénario mis en pause.');
+      qc.invalidateQueries({ queryKey: ['scenarios'] });
+    },
+  });
   const remove = useMutation({
     mutationFn: (id: string) => api(`/api/scenarios/${id}`, { method: 'DELETE' }),
     onSuccess: () => {
@@ -318,9 +389,11 @@ export function ScenariosPage() {
     <>
       <PageHeader
         title="Scénarios"
-        subtitle="« Quand… et si… alors… » : vos automatisations, du signal jusqu’au lot d’envoi. Rien ne part dans lemlist sans votre validation."
+        subtitle="« Quand… et si… alors… » : vos automatisations, du signal jusqu’à l’envoi, avec le niveau d’autonomie de votre choix."
         actions={editor && <Button variant="primary" onClick={() => setEditing(blank())}><Plus size={14} /> Nouveau scénario</Button>}
       />
+
+      <AutomationBanner />
 
       {editor && (
         <div className="mb-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
@@ -369,12 +442,15 @@ export function ScenariosPage() {
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
-                  {editor && <Switch checked={s.enabled} onChange={() => toggle.mutate(s)} label={`Activer ${s.name}`} />}
+                  {editor && (s.mode !== 'auto' || isAdmin) && <Switch checked={s.enabled} onChange={() => toggle.mutate(s)} label={`Activer ${s.name}`} />}
+                  {editor && s.mode === 'auto' && !isAdmin && s.enabled && (
+                    <Button size="sm" variant="ghost" className="text-danger" onClick={() => pause.mutate(s.id)}><Pause size={13} /> Mettre en pause</Button>
+                  )}
                   <Button size="sm" variant="ghost" onClick={() => setJournal(s)}><Eye size={13} /> Journal</Button>
                   {editor && (
                     <>
                       <Button size="sm" variant="ghost" disabled={run.isPending} onClick={() => run.mutate(s)}><Play size={13} /> Exécuter</Button>
-                      <Button size="sm" variant="ghost" onClick={() => setEditing(toDraft(s))} aria-label="Modifier"><Pencil size={13} /></Button>
+                      {(s.mode !== 'auto' || isAdmin) && <Button size="sm" variant="ghost" onClick={() => setEditing(toDraft(s))} aria-label="Modifier"><Pencil size={13} /></Button>}
                       <Button
                         size="sm"
                         variant="ghost"
@@ -391,7 +467,7 @@ export function ScenariosPage() {
               </div>
             </Card>
           ))}
-          <p className="flex items-center gap-1.5 text-[11px] text-muted"><ShieldCheck size={12} /> Les scénarios ne poussent jamais dans lemlist : en semi-auto, le lot attend votre validation dans Envois, avec le contrôle final des blacklists.</p>
+          <p className="flex items-center gap-1.5 text-[11px] text-muted"><ShieldCheck size={12} /> En semi-auto, le lot attend votre validation dans Envois. En Auto, il ne part que si les trois verrous sont ouverts ; dans tous les cas, le contrôle final des blacklists et le plafond par campagne s’appliquent.</p>
         </div>
       )}
 

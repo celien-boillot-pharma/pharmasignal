@@ -448,6 +448,9 @@ export const pushBatches = pgTable('push_batches', {
   approvedAt: timestamp('approved_at', { withTimezone: true }),
   itemCount: integer('item_count').notNull().default(0),
   dryRun: boolean('dry_run').notNull().default(true),
+  /** Batch prepared by a scenario (ADR 0009); `autoApproved` = approved by an « Auto » scenario under its triple lock (ADR 0011). */
+  scenarioId: uuid('scenario_id'),
+  autoApproved: boolean('auto_approved').notNull().default(false),
   ...timestamps,
 });
 
@@ -563,7 +566,7 @@ export const scenarios = pgTable('scenarios', {
   description: text('description').notNull().default(''),
   /** Condition DSL (same as lists), validated by `scenarioInputSchema`. */
   condition: jsonb('condition').notNull(),
-  mode: text('mode', { enum: ['shadow', 'manual', 'semi_auto'] }).notNull().default('shadow'),
+  mode: text('mode', { enum: ['shadow', 'manual', 'semi_auto', 'auto'] }).notNull().default('shadow'),
   enabled: boolean('enabled').notNull().default(false),
   /** The scenario's own list (definition = condition, blacklists excluded, reachable decision maker). */
   listId: uuid('list_id')
@@ -593,8 +596,8 @@ export const scenarioEvents = pgTable(
       .notNull()
       .references(() => organizations.id),
     contactId: uuid('contact_id').references(() => contacts.id),
-    mode: text('mode', { enum: ['shadow', 'manual', 'semi_auto'] }).notNull(),
-    action: text('action', { enum: ['would_handle', 'added', 'batch_prepared', 'skipped_cap'] }).notNull(),
+    mode: text('mode', { enum: ['shadow', 'manual', 'semi_auto', 'auto'] }).notNull(),
+    action: text('action', { enum: ['would_handle', 'added', 'batch_prepared', 'skipped_cap', 'auto_pushed', 'sent_to_review'] }).notNull(),
     batchId: uuid('batch_id').references(() => pushBatches.id),
     detail: text('detail'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
