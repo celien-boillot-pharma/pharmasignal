@@ -302,7 +302,7 @@ export function OrganizationsPage({ search }: { search: OrgSearch }) {
         ) : (
           <div ref={scrollRef} className="relative max-h-[calc(100vh-250px)] overflow-auto">
             <div style={{ minWidth: table.getTotalSize() }}>
-              <div className="sticky top-0 z-10 grid border-b border-border bg-panel-2 text-[11px] font-medium uppercase tracking-wide text-muted" style={{ gridTemplateColumns: gridTemplate }}>
+              <div className="sticky top-0 z-10 grid border-b border-border bg-panel-2 text-[12px] font-medium text-muted" style={{ gridTemplateColumns: gridTemplate }}>
                 {table.getHeaderGroups()[0]?.headers.map((h) => (
                   <div key={h.id} className="flex h-9 items-center px-3">
                     {flexRender(h.column.columnDef.header, h.getContext())}

@@ -13,7 +13,8 @@
     "db:seed": "tsx --env-file=../../.env scripts/seed.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "build": "tsc -p tsconfig.json"
+    "build": "tsc -p tsconfig.json",
+    "db:clean-tests": "tsx --env-file=../../.env scripts/clean-test-data.ts"
   },
   "dependencies": {
     "@pg/shared": "workspace:*",

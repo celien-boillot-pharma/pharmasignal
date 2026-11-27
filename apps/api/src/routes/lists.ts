@@ -63,6 +63,8 @@ export const listRoutes: FastifyPluginAsyncZod = async (app) => {
         members: sql<number>`(select count(*)::int from ${listMemberships} where ${listMemberships.listId} = "lists"."id" and ${listMemberships.exitedAt} is null)`,
         enteredWeek: sql<number>`(select count(*)::int from ${listMemberships} where ${listMemberships.listId} = "lists"."id" and ${listMemberships.enteredAt} > now() - interval '7 days')`,
         batches: sql<number>`(select count(*)::int from ${pushBatches} where ${pushBatches.listId} = "lists"."id")`,
+        // A scenario's own list (ADR 0009): shown with a badge, edited from the scenario.
+        scenarioName: sql<string | null>`(select s.name from scenarios s where s.list_id = "lists"."id" and s.deleted_at is null limit 1)`,
       })
       .from(lists)
       .where(isNull(lists.deletedAt))

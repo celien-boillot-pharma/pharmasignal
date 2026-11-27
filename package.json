@@ -21,7 +21,10 @@
     "format": "prettier --write .",
     "build": "pnpm -r build",
     "ci": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
-    "setup": "node scripts/setup.mjs"
+    "setup": "node scripts/setup.mjs",
+    "db:clean-tests": "pnpm --filter @pg/db db:clean-tests",
+    "test:e2e": "pnpm --filter @pg/web test:e2e",
+    "audit:ui": "pnpm --filter @pg/web audit:ui"
   },
   "devDependencies": {
     "@eslint/js": "9.39.1",

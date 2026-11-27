@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { AlertTriangle, ArrowLeft, BookOpen, ListFilter, MoreHorizontal, Pencil, Plus, RefreshCw, Send, Sparkles, Trash2, Users } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, BookOpen, ListFilter, MoreHorizontal, Pencil, Plus, RefreshCw, Send, Sparkles, Trash2, Users, Workflow } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Bar, BarChart, ResponsiveContainer, Tooltip as RTooltip, XAxis } from 'recharts';
 import { describeCondition, emptyGroup, listDefinitionSchema, type GroupNode, type ListDefinition, type Playbook } from '@pg/shared';
@@ -25,6 +25,7 @@ export interface ListRow {
   members: number;
   enteredWeek: number;
   batches: number;
+  scenarioName?: string | null;
 }
 interface Member {
   id: string;
@@ -175,7 +176,7 @@ export function ListEditor({ open, onOpenChange, initial, onSaved }: {
           </label>
           <div className="flex items-center justify-between gap-3 text-[13px]">
             <span>Trier par</span>
-            <Select value={def.sort} onChange={(e) => setDef({ ...def, sort: e.target.value as ListDefinition['sort'] })}>
+            <Select aria-label="Trier par" value={def.sort} onChange={(e) => setDef({ ...def, sort: e.target.value as ListDefinition['sort'] })}>
               <option value="total">Score global</option>
               <option value="intent">Intent</option>
               <option value="fit">Fit</option>
@@ -184,7 +185,7 @@ export function ListEditor({ open, onOpenChange, initial, onSaved }: {
           </div>
           <div className="flex items-center justify-between gap-3 text-[13px]">
             <span>Limiter à</span>
-            <Input type="number" min={1} className="w-28" placeholder="illimité" value={def.limit ?? ''} onChange={(e) => setDef({ ...def, limit: e.target.value ? Math.max(1, Number(e.target.value)) : null })} />
+            <Input type="number" min={1} className="w-28" aria-label="Limiter à" placeholder="illimité" value={def.limit ?? ''} onChange={(e) => setDef({ ...def, limit: e.target.value ? Math.max(1, Number(e.target.value)) : null })} />
           </div>
         </div>
 
@@ -332,7 +333,10 @@ export function ListsPage({ search = {} }: { search?: { new?: number; tab?: 'lis
               <Card key={l.id} className="flex flex-col transition-colors hover:border-brand/40">
                 <div className="flex items-start gap-2 p-4 pb-2">
                   <Link to="/listes/$id" params={{ id: l.id }} className="min-w-0 flex-1">
-                    <p className="truncate font-semibold hover:text-brand">{l.name}</p>
+                    <p className="flex items-center gap-1.5 font-semibold hover:text-brand">
+                      <span className="truncate">{l.name}</span>
+                      {l.scenarioName && <Badge tone="brand"><Workflow size={10} /> scénario</Badge>}
+                    </p>
                     <p className="mt-0.5 line-clamp-2 text-xs text-muted">{l.description || describeCondition(l.definition.condition, describe)}</p>
                   </Link>
                   {editor && (
@@ -342,7 +346,11 @@ export function ListsPage({ search = {} }: { search?: { new?: number; tab?: 'lis
                       </MenuTrigger>
                       <MenuContent>
                         <MenuItem onSelect={() => setSending(l)}><Send size={13} /> Préparer un envoi</MenuItem>
-                        <MenuItem onSelect={() => setEditing({ id: l.id, name: l.name, description: l.description, definition: l.definition, lemlistCampaignId: l.lemlistCampaignId })}><Pencil size={13} /> Modifier</MenuItem>
+                        {l.scenarioName ? (
+                          <MenuItem onSelect={() => navigate({ to: '/scenarios' })}><Workflow size={13} /> Modifier dans le scénario</MenuItem>
+                        ) : (
+                          <MenuItem onSelect={() => setEditing({ id: l.id, name: l.name, description: l.description, definition: l.definition, lemlistCampaignId: l.lemlistCampaignId })}><Pencil size={13} /> Modifier</MenuItem>
+                        )}
                         <MenuItem onSelect={() => refresh.mutate(l.id)}><RefreshCw size={13} /> Rafraîchir maintenant</MenuItem>
                         <MenuSeparator />
                         <MenuItem danger onSelect={async () => (await confirm({ title: `Supprimer « ${l.name} » ?`, description: 'La liste disparaît, l’historique des envois est conservé.', confirmLabel: 'Supprimer', danger: true })) && remove.mutate(l.id)}><Trash2 size={13} /> Supprimer</MenuItem>

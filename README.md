@@ -39,6 +39,9 @@ Connexion : `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`, à lire dans votre fichi
 |---|---|
 | `pnpm ci` | lint + typecheck + tests + build |
 | `pnpm test` | tests unitaires (moteur de scoring) et d'intégration (API sur la base locale) |
+| `pnpm test:e2e` | parcours clés dans un vrai navigateur (Playwright) : connexion, tableau de bord, ⌘K, liste → envoi → validation → push simulé, scénario, scoring, blacklist… Serveurs db + api + web lancés. Première fois : `pnpm --filter @pg/web exec playwright install chromium` |
+| `pnpm audit:ui` | audit de tous les écrans (bureau + mobile) : erreurs, requêtes en échec, temps de chargement, débordements, captures dans `apps/web/e2e-audit/` |
+| `pnpm db:clean-tests` | retire de la base locale les listes, scénarios et lots créés par les tests |
 | `pnpm cli score:recompute` | recalcule tous les scores avec la configuration active |
 | `pnpm cli score:snapshot` | écrit l'instantané quotidien dans `score_history` |
 | `pnpm --filter @pg/db db:generate` | génère une migration après modification de `packages/db/src/schema.ts` |

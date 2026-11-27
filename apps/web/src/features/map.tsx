@@ -50,14 +50,37 @@ export function MapPage() {
   useEffect(() => {
     if (!container.current || mapRef.current) return;
     const dark = document.documentElement.classList.contains('dark');
-    const map = new maplibregl.Map({ container: container.current, style: STYLE(dark), center: [2.4, 46.6], zoom: 5, attributionControl: { compact: true } });
+    const map = new maplibregl.Map({ container: container.current, style: STYLE(dark), bounds: [[-5.2, 41.3], [9.6, 51.1]], fitBoundsOptions: { padding: 24 }, attributionControl: { compact: true } });
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
     map.on('error', (e) => {
       if (String(e.error?.message ?? '').match(/fetch|tile|style/i)) setTileError(true);
     });
     map.on('load', () => {
-      map.addSource('orgs', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, cluster: true, clusterRadius: 38, clusterMaxZoom: 9 });
-      map.addLayer({ id: 'clusters', type: 'circle', source: 'orgs', filter: ['has', 'point_count'], paint: { 'circle-color': '#0f7b54', 'circle-opacity': 0.82, 'circle-radius': ['step', ['get', 'point_count'], 14, 20, 18, 60, 24], 'circle-stroke-width': 2, 'circle-stroke-color': '#fff' } });
+      // Clusters carry how many hot / warm accounts they contain, so a hot area stands out before zooming in.
+      map.addSource('orgs', {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: [] },
+        cluster: true,
+        clusterRadius: 38,
+        clusterMaxZoom: 9,
+        clusterProperties: {
+          hot: ['+', ['case', ['==', ['get', 'temperature'], 'hot'], 1, 0]],
+          warm: ['+', ['case', ['==', ['get', 'temperature'], 'warm'], 1, 0]],
+        },
+      });
+      map.addLayer({
+        id: 'clusters',
+        type: 'circle',
+        source: 'orgs',
+        filter: ['has', 'point_count'],
+        paint: {
+          'circle-color': ['case', ['>', ['get', 'hot'], 0], COLORS.hot, ['>', ['get', 'warm'], 0], COLORS.warm, COLORS.cold],
+          'circle-opacity': 0.85,
+          'circle-radius': ['step', ['get', 'point_count'], 14, 20, 18, 60, 24],
+          'circle-stroke-width': 2,
+          'circle-stroke-color': '#fff',
+        },
+      });
       map.addLayer({ id: 'cluster-count', type: 'symbol', source: 'orgs', filter: ['has', 'point_count'], layout: { 'text-field': ['get', 'point_count_abbreviated'], 'text-size': 12, 'text-font': ['Noto Sans Bold'] }, paint: { 'text-color': '#fff' } });
       map.addLayer({
         id: 'points',
@@ -133,7 +156,7 @@ export function MapPage() {
           <label className="ml-2 flex items-center gap-1.5 text-xs text-muted">
             <input type="checkbox" checked={hideSuppressed} onChange={(e) => setHideSuppressed(e.target.checked)} /> Masquer les blacklistées
           </label>
-          <span className="ml-auto text-[11px] text-muted">Taille du point = score · fond de carte OpenFreeMap</span>
+          <span className="ml-auto text-[11px] text-muted">Couleur d’un groupe = sa meilleure température · taille du point = score · fond OpenFreeMap</span>
         </div>
         <div className="relative h-[calc(100vh-220px)] min-h-96">
           <div ref={container} className="h-full w-full" />

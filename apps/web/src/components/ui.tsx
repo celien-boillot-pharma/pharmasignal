@@ -1,7 +1,7 @@
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import * as TooltipPrimitive from '@radix-ui/react-tooltip';
 import { AlertTriangle, Flame, Snowflake, SunMedium, X } from 'lucide-react';
-import { createContext, forwardRef, useCallback, useContext, useState, type ReactNode } from 'react';
+import { createContext, forwardRef, useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { TEMPERATURE_LABELS } from '@pg/shared';
 import type { Temperature } from '@/lib/types';
 import { cn } from '@/lib/utils';
@@ -41,9 +41,29 @@ export const Select = ({ className, ...p }: React.SelectHTMLAttributes<HTMLSelec
   <select className={cn('h-8 rounded-md border border-border bg-panel px-2 text-[13px] focus:border-brand focus:outline-none', className)} {...p} />
 );
 
-export const Label = ({ children, className }: { children: ReactNode; className?: string }) => (
-  <label className={cn('mb-1 block text-xs font-medium text-muted', className)}>{children}</label>
-);
+let fieldSeq = 0;
+/**
+ * Field label. Accessibility: links itself to the form control that follows it (same wrapper), so screen readers
+ * announce the field and clicking the label focuses it — without threading ids through every form.
+ */
+export const Label = ({ children, className, htmlFor }: { children: ReactNode; className?: string; htmlFor?: string }) => {
+  const ref = useRef<HTMLLabelElement>(null);
+  useLayoutEffect(() => {
+    const l = ref.current;
+    if (!l || htmlFor) return;
+    let el: Element | null = l.nextElementSibling;
+    while (el && !el.matches('input, select, textarea') && !el.querySelector('input, select, textarea')) el = el.nextElementSibling;
+    const control = el ? (el.matches('input, select, textarea') ? el : el.querySelector('input, select, textarea')) : null;
+    if (!control) return;
+    if (!control.id) control.id = `field-${++fieldSeq}`;
+    l.htmlFor = control.id;
+  });
+  return (
+    <label ref={ref} htmlFor={htmlFor} className={cn('mb-1 block text-xs font-medium text-muted', className)}>
+      {children}
+    </label>
+  );
+};
 
 // ─── Surfaces ──────────────────────────────────────────────────────────────────
 export const Card = ({ className, children, title, action }: { className?: string; children: ReactNode; title?: ReactNode; action?: ReactNode }) => (

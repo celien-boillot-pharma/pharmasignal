@@ -140,7 +140,9 @@ export interface Dashboard {
   newSignals: { d1: number; d7: number };
   coverage: { orgs: number; withTitulaire: number; withValidEmail: number; withLinkedin: number };
   pendingPushes: number;
-  matrix: Array<{ id: string; fit: number; intent: number; temperature: Temperature; name: string }>;
+  matrix: { bins: Array<{ f: number; i: number; n: number }>; points: Array<{ id: string; fit: number; intent: number; temperature: Temperature; name: string }> };
+  today: { hotToHandle: number; pendingPushes: number; identityPending: number; sequenceEnded: number; meetingsToday: number };
+  hotList: Array<{ id: string; name: string; city: string | null; department: string | null; total: number; fit: number; intent: number; topSignalKey: string | null; topSignalLabel: string | null; topSignalAt: string | null; hardTrigger: boolean }>;
   feed: Array<{ id: string; typeKey: string; label: string; occurredAt: string; source: string; organizationId: string; organizationName: string; city: string | null }>;
   signalsByType: Array<{ typeKey: string; label: string; n: number }>;
   configVersion: number;

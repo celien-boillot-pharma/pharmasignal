@@ -15,7 +15,8 @@ function defaultRule(field: FieldWithOptions): RuleNode {
   const operator = field.operators[0] as Operator;
   const value =
     field.type === 'signal' ? { type: field.options[0]?.value ?? '', days: 30 }
-    : field.type === 'enum' ? []
+    // A new condition is valid right away (first option preselected), so the live preview shows up at once.
+    : field.type === 'enum' ? (field.options[0] ? [field.options[0].value] : [])
     : field.type === 'number' ? (operator === 'between' ? [0, 100] : 50)
     : field.type === 'text' ? ''
     : undefined;
@@ -26,7 +27,7 @@ function valueForOperator(field: FieldWithOptions, op: Operator, prev: RuleNode[
   if (op === 'between') return Array.isArray(prev) && typeof prev[0] === 'number' ? prev : [0, 100];
   if (['gt', 'gte', 'lt', 'lte', 'eq', 'neq'].includes(op) && field.type === 'number') return typeof prev === 'number' ? prev : 50;
   if (['exists', 'not_exists', 'is_true', 'is_false'].includes(op)) return undefined;
-  if (['in', 'not_in'].includes(op)) return Array.isArray(prev) && typeof prev[0] !== 'number' ? prev : [];
+  if (['in', 'not_in'].includes(op)) return Array.isArray(prev) && prev.length && typeof prev[0] !== 'number' ? prev : field.options[0] ? [field.options[0].value] : [];
   return prev;
 }
 

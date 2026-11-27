@@ -173,8 +173,23 @@ export function PushReviewPage({ id }: { id: string }) {
   };
   const patch = useMutation({
     mutationFn: ({ itemId, body }: { itemId: string; body: Record<string, unknown> }) => api(`/api/push-items/${itemId}`, { method: 'PATCH', body }),
+    // Optimistic: including / excluding a contact is reflected instantly; rolled back if the server refuses (e.g. hard block).
+    onMutate: async ({ itemId, body }) => {
+      await qc.cancelQueries({ queryKey: ['batch', id] });
+      const prev = qc.getQueryData<BatchDetail>(['batch', id]);
+      if (prev && typeof body.excluded === 'boolean') {
+        qc.setQueryData<BatchDetail>(['batch', id], {
+          ...prev,
+          items: prev.items.map((i) => (i.id === itemId ? { ...i, excluded: body.excluded as boolean, exclusionReason: body.excluded ? 'Exclu manuellement' : null } : i)),
+        });
+      }
+      return { prev };
+    },
     onSuccess: invalidate,
-    onError: (e) => toast(e.message, 'error'),
+    onError: (e, _v, ctx) => {
+      if (ctx?.prev) qc.setQueryData(['batch', id], ctx.prev);
+      toast(e.message, 'error');
+    },
   });
   const action = useMutation({
     mutationFn: (a: 'approve' | 'cancel' | 'push') => api<{ pushed?: number; blocked?: number; deferred?: number; duplicates?: number; failed?: number; dryRun?: boolean }>(`/api/push-batches/${id}/${a}`, { method: 'POST' }),

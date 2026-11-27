@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, Check, GitMerge, Plus, UserCheck, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Tabs } from '@/components/primitives';
 import { Badge, Button, Card, EmptyState, ErrorState, Input, PageHeader, Skeleton, Tooltip, useToast } from '@/components/ui';
 import { useAuth } from '@/features/auth';
@@ -93,6 +93,39 @@ export function IdentityReviewPage() {
     onError: (e) => toast(e.message, 'error'),
   });
 
+  // Keyboard triage (Linear-like): J/K or ↓/↑ to move, A accept, R reject, N « another pharmacy ».
+  const [focus, setFocus] = useState(0);
+  const rows = useMemo(() => q.data?.rows ?? [], [q.data]);
+  useEffect(() => setFocus((f) => Math.min(f, Math.max(0, rows.length - 1))), [rows.length]);
+  useEffect(() => {
+    if (status !== 'pending' || !editor) return;
+    let lastG = 0;
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (e.metaKey || e.ctrlKey || e.altKey || t.closest('input, textarea, select, [contenteditable], [role=dialog]')) return;
+      const m = rows[focus];
+      const k = e.key.toLowerCase();
+      // « g » starts a navigation shortcut (g a = Administration…): the next key is not a triage action.
+      if (k === 'g') {
+        lastG = Date.now();
+        return;
+      }
+      if (Date.now() - lastG < 1200) return;
+      if (k === 'j' || k === 'arrowdown') setFocus((f) => Math.min(f + 1, rows.length - 1));
+      else if (k === 'k' || k === 'arrowup') setFocus((f) => Math.max(f - 1, 0));
+      else if (m && k === 'a' && m.candidate) decide.mutate({ id: m.id, decision: 'accepted' });
+      else if (m && k === 'r') decide.mutate({ id: m.id, decision: 'rejected' });
+      else if (m && k === 'n' && m.candidate) decide.mutate({ id: m.id, decision: 'new_org' });
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [status, editor, rows, focus, decide]);
+  useEffect(() => {
+    document.getElementById(`match-${rows[focus]?.id}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [focus, rows]);
+
   return (
     <>
       <PageHeader
@@ -118,8 +151,16 @@ export function IdentityReviewPage() {
         <Card><EmptyState title={status === 'pending' ? 'File de revue vide' : 'Rien ici'} icon={<UserCheck size={20} />}>{status === 'pending' && 'Tous les rapprochements ont été traités.'}</EmptyState></Card>
       ) : (
         <div className="space-y-3">
-          {q.data.rows.map((m) => (
-            <Card key={m.id}>
+          {status === 'pending' && editor && (
+            <p className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
+              Clavier : <kbd className="rounded border border-border px-1">J</kbd>/<kbd className="rounded border border-border px-1">K</kbd> naviguer ·
+              <kbd className="rounded border border-border px-1">A</kbd> accepter · <kbd className="rounded border border-border px-1">R</kbd> rejeter ·
+              <kbd className="rounded border border-border px-1">N</kbd> autre officine
+            </p>
+          )}
+          {q.data.rows.map((m, idx) => (
+            <Card key={m.id} className={cn(status === 'pending' && editor && idx === focus && 'ring-2 ring-brand/50')}>
+              <span id={`match-${m.id}`} className="block scroll-mt-20" />
               <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2 text-xs">
                 <Badge>{m.source}</Badge>
                 <span className="text-muted">Méthode : {METHOD[m.method] ?? m.method}</span>

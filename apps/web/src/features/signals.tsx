@@ -10,7 +10,8 @@ import { fmtAgo, fmtDate } from '@/lib/utils';
 type SignalsResponse = Page<SignalRow> & { sources: string[]; types: Array<{ key: string; label: string }> };
 
 export function SignalsPage() {
-  const [type, setType] = useState('');
+  // Deep links from the dashboard (e.g. ?type=simulator_sequence_ended).
+  const [type, setType] = useState(() => new URLSearchParams(window.location.search).get('type') ?? '');
   const [source, setSource] = useState('');
   const [review, setReview] = useState('');
   const [page, setPage] = useState(1);

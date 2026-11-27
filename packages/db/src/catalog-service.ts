@@ -1,7 +1,8 @@
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { CONNECTOR_CATALOG, DEFAULT_SCORING_CONFIG, scoringConfigSchema } from '@pg/shared';
 import type { Db } from './index.js';
-import { auditLog, connectors, credentials, scoringConfigs, suppressionLists } from './schema.js';
+import { auditLog, connectors, credentials, scores, scoringConfigs, suppressionLists } from './schema.js';
+import { recomputeScores } from './scoring-service.js';
 
 // Default read-only configs. IDs are not secrets; tokens are entered in the UI (encrypted).
 export const DEFAULT_CONNECTOR_CONFIGS: Record<string, Record<string, unknown>> = {
@@ -100,7 +101,12 @@ export async function ensureReferenceData(db: Db): Promise<{ lists: string[]; si
   const cfg = scoringConfigSchema.parse(active.config);
   const known = new Set(cfg.signalTypes.map((t) => t.key));
   const missing = DEFAULT_SCORING_CONFIG.signalTypes.filter((t) => !known.has(t.key));
-  if (!missing.length) return { lists, signalTypes: [] };
+  if (!missing.length) {
+    // Scores computed with an older configuration (e.g. after an automatic version bump) are recomputed once.
+    const [stale] = await db.select({ n: sql<number>`count(*)::int` }).from(scores).where(sql`${scores.configVersion} <> ${active.version}`);
+    if (stale?.n) await recomputeScores(db);
+    return { lists, signalTypes: [] };
+  }
   const [last] = await db.select({ v: scoringConfigs.version }).from(scoringConfigs).orderBy(desc(scoringConfigs.version)).limit(1);
   const version = (last?.v ?? 0) + 1;
   const next = { ...cfg, version, signalTypes: [...cfg.signalTypes, ...missing] };
@@ -109,5 +115,6 @@ export async function ensureReferenceData(db: Db): Promise<{ lists: string[]; si
     await tx.insert(scoringConfigs).values({ version, config: next, active: true, note: `Mise à jour : nouveaux types de signaux (${missing.map((t) => t.label).join(', ')})`, activatedAt: new Date() });
     await tx.insert(auditLog).values({ actorId: null, action: 'scoring.add_signal_types', entity: 'scoring_config', entityId: String(version), before: { version: active.version }, after: { version, added: missing.map((t) => t.key) } });
   });
+  await recomputeScores(db); // scores always state the configuration version they were computed with
   return { lists, signalTypes: missing.map((t) => t.key) };
 }

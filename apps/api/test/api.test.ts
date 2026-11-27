@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq, inArray, like } from 'drizzle-orm';
 import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
-import { connectors, contacts, createDb, credentials, organizations, pushItems, suppressionEntries, users, type Db } from '@pg/db';
+import { connectors, contacts, createDb, credentials, organizations, purgeTestArtifacts, pushItems, suppressionEntries, users, type Db } from '@pg/db';
 import { createHmac } from 'node:crypto';
 import { meetingChannel } from '../src/routes/meetings.js';
 import { DEFAULT_SCORING_CONFIG } from '@pg/shared';
@@ -66,6 +66,7 @@ describe.skipIf(!hasDb)('API (integration, local dev DB)', () => {
     await db.delete(credentials).where(inArray(credentials.key, ['hubspot:token', 'calendly:webhookSigningKey']));
     await db.update(connectors).set({ lastTestOk: null, lastTestMessage: null, enabled: false }).where(eq(connectors.key, 'hubspot'));
     await db.delete(connectors).where(like(connectors.key, `mcp_test_${RUN}%`));
+    await purgeTestArtifacts(db, RUN); // lists, scenarios and batches created by this run, even after a failure
     await app.close();
     await pool.end();
   });
@@ -355,6 +356,7 @@ describe.skipIf(!hasDb)('scenarios API (integration, local dev DB)', () => {
     app = await buildApp(env, db, { logger: false, loginRateMax: 1000 });
   });
   afterAll(async () => {
+    await purgeTestArtifacts(db, RUN); // lists, scenarios and batches created by this run, even after a failure
     await app.close();
     await pool.end();
   });

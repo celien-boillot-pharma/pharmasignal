@@ -152,14 +152,27 @@ export function AdminPage() {
     onError: (e) => toast(e.message, 'error'),
   });
 
+  const [showInactive, setShowInactive] = useState(false);
+  const inactiveCount = usersQ.data?.filter((u) => !u.isActive).length ?? 0;
+
   return (
     <>
       <PageHeader title="Administration" subtitle="Utilisateurs, rôles et journal d’audit." actions={<Button variant="primary" onClick={() => setCreating(true)}><UserPlus size={14} /> Nouvel utilisateur</Button>} />
-      <Card title="Utilisateurs" className="mb-4">
+      <Card
+        title="Utilisateurs"
+        className="mb-4"
+        action={
+          inactiveCount > 0 ? (
+            <button type="button" className="text-xs text-brand hover:underline" onClick={() => setShowInactive(!showInactive)}>
+              {showInactive ? 'Masquer les désactivés' : `Afficher les désactivés (${inactiveCount})`}
+            </button>
+          ) : null
+        }
+      >
         {usersQ.data ? (
           <table className="w-full text-[13px]">
             <tbody className="divide-y divide-border">
-              {usersQ.data.map((u) => (
+              {usersQ.data.filter((u) => showInactive || u.isActive).map((u) => (
                 <tr key={u.id} className={cn(!u.isActive && 'opacity-50')}>
                   <td className="px-4 py-2"><p className="font-medium">{u.name}</p><p className="text-[11px] text-muted">{u.email}</p></td>
                   <td className="px-4 py-2">

@@ -1,7 +1,7 @@
 import { and, desc, eq, gte, isNull, sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import { contacts, getActiveConfig, organizations, pushBatches, scores, signals } from '@pg/db';
+import { activeSuppression, contacts, getActiveConfig, identityMatches, meetings, organizations, pushBatches, pushItems, scores, signals, suppressionEntries } from '@pg/db';
 import { ALL } from './roles.js';
 
 const DAY = 86_400_000;
@@ -12,7 +12,14 @@ export const insightRoutes: FastifyPluginAsyncZod = async (app) => {
     const labels = new Map(config.signalTypes.map((t) => [t.key, t.label]));
     const now = Date.now();
 
-    const [temps, newSignals, coverage, matrix, feed, byType, pending] = await Promise.all([
+    // « À traiter » = hot, no active blacklist, not already in a batch being reviewed / sent.
+    const notHandled = sql`not exists (select 1 from ${suppressionEntries} where ${suppressionEntries.organizationId} = ${organizations.id} and ${activeSuppression})
+      and not exists (select 1 from ${pushItems} pi join ${pushBatches} pb on pb.id = pi.batch_id join ${contacts} c on c.id = pi.contact_id
+        where c.organization_id = ${organizations.id} and pb.status in ('pending_review', 'approved', 'pushing') and not pi.excluded)`;
+    const hotWhere = and(eq(scores.temperature, 'hot'), eq(scores.excluded, false), isNull(organizations.deletedAt), sql`${organizations.status} <> 'closed'`, notHandled);
+    const startOfDay = new Date();
+    startOfDay.setHours(0, 0, 0, 0);
+    const [temps, newSignals, coverage, bins, points, feed, byType, pending, hotList, [hotCount], [identity], [seqEnded], [meetingsToday]] = await Promise.all([
       app.db
         .select({ temperature: scores.temperature, n: sql<number>`count(*)::int` })
         .from(scores)
@@ -34,11 +41,23 @@ export const insightRoutes: FastifyPluginAsyncZod = async (app) => {
         .from(organizations)
         .leftJoin(contacts, and(eq(contacts.organizationId, organizations.id), isNull(contacts.deletedAt)))
         .where(isNull(organizations.deletedAt)),
+      // Matrix: 10×10 density computed in SQL (was 20k points / 2.4 MB) + the hot and warm accounts as clickable dots.
+      app.db
+        .select({
+          f: sql<number>`least(floor(${scores.fit} / 10), 9)::int`,
+          i: sql<number>`least(floor(greatest(${scores.intent}, 0) / 10), 9)::int`,
+          n: sql<number>`count(*)::int`,
+        })
+        .from(scores)
+        .where(eq(scores.excluded, false))
+        .groupBy(sql`1`, sql`2`),
       app.db
         .select({ id: scores.organizationId, fit: scores.fit, intent: scores.intent, temperature: scores.temperature, name: organizations.name })
         .from(scores)
         .innerJoin(organizations, eq(organizations.id, scores.organizationId))
-        .where(eq(scores.excluded, false)),
+        .where(and(eq(scores.excluded, false), sql`${scores.temperature} in ('hot', 'warm')`))
+        .orderBy(desc(scores.total))
+        .limit(400),
       app.db
         .select({
           id: signals.id,
@@ -60,6 +79,20 @@ export const insightRoutes: FastifyPluginAsyncZod = async (app) => {
         .groupBy(signals.signalTypeKey)
         .orderBy(desc(sql`count(*)`)),
       app.db.select({ n: sql<number>`count(*)::int` }).from(pushBatches).where(eq(pushBatches.status, 'pending_review')),
+      app.db
+        .select({ id: organizations.id, name: organizations.name, city: organizations.city, department: organizations.department, total: scores.total, fit: scores.fit, intent: scores.intent, topSignalKey: scores.topSignalKey, topSignalAt: scores.topSignalAt, hardTriggers: scores.hardTriggers })
+        .from(scores)
+        .innerJoin(organizations, eq(organizations.id, scores.organizationId))
+        .where(hotWhere)
+        .orderBy(desc(scores.total))
+        .limit(8),
+      app.db.select({ n: sql<number>`count(*)::int` }).from(scores).innerJoin(organizations, eq(organizations.id, scores.organizationId)).where(hotWhere),
+      app.db.select({ n: sql<number>`count(*)::int` }).from(identityMatches).where(eq(identityMatches.status, 'pending')),
+      app.db
+        .select({ n: sql<number>`count(distinct ${signals.organizationId})::int` })
+        .from(signals)
+        .where(and(eq(signals.signalTypeKey, 'simulator_sequence_ended'), gte(signals.occurredAt, new Date(now - 14 * DAY)))),
+      app.db.select({ n: sql<number>`count(*)::int` }).from(meetings).where(and(eq(meetings.status, 'active'), gte(meetings.startTime, startOfDay), sql`${meetings.startTime} < ${new Date(startOfDay.getTime() + DAY)}`)),
     ]);
 
     return {
@@ -67,7 +100,20 @@ export const insightRoutes: FastifyPluginAsyncZod = async (app) => {
       newSignals: newSignals[0] ?? { d1: 0, d7: 0 },
       coverage: coverage[0] ?? { orgs: 0, withTitulaire: 0, withValidEmail: 0, withLinkedin: 0 },
       pendingPushes: pending[0]?.n ?? 0,
-      matrix,
+      matrix: { bins, points },
+      today: {
+        hotToHandle: hotCount?.n ?? 0,
+        pendingPushes: pending[0]?.n ?? 0,
+        identityPending: identity?.n ?? 0,
+        sequenceEnded: seqEnded?.n ?? 0,
+        meetingsToday: meetingsToday?.n ?? 0,
+      },
+      hotList: hotList.map((h) => ({
+        ...h,
+        hardTriggers: undefined,
+        topSignalLabel: h.topSignalKey ? (labels.get(h.topSignalKey) ?? h.topSignalKey) : null,
+        hardTrigger: (h.hardTriggers ?? []).some((t) => t.applied && new Date(t.expiresAt).getTime() > now),
+      })),
       feed: feed.map((f) => ({ ...f, label: labels.get(f.typeKey) ?? f.typeKey })),
       signalsByType: byType.map((b) => ({ ...b, label: labels.get(b.typeKey) ?? b.typeKey })),
       configVersion: config.version,
