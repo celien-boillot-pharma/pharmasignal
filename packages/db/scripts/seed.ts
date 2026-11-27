@@ -18,6 +18,7 @@ import {
   connectors,
   contacts,
   createDb,
+  DEFAULT_CONNECTOR_CONFIGS,
   identityMatches,
   lists,
   refreshList,
@@ -156,18 +157,6 @@ const SUPPRESSION_LISTS = [
   { key: 'manuel', label: 'Ajout manuel', scope: 'org', defaultTtlDays: null, isPermanent: false, description: 'Raison obligatoire.' },
 ] as const;
 
-const AIRTABLE_DEFAULT_CONFIG = {
-  // « PROSPECTION – Blacklist officines » (read-only). IDs are not secrets; the token is entered in the UI.
-  baseId: 'app5fH0NwiVEaRran',
-  tableId: 'tbl7DvsOR9NmRh5Nb',
-  finessField: 'FINESS géographique',
-  siretField: 'SIREN',
-  statusField: 'Statut',
-  activeStatuses: ['Exclue', 'À vérifier'],
-  motifField: 'Motif principal',
-  motifs: [],
-  defaultListKey: 'manuel',
-};
 
 async function main(): Promise<void> {
   const { db, pool } = createDb();
@@ -206,7 +195,7 @@ async function main(): Promise<void> {
       scheduleCron: c.defaultCron,
       mode: c.availability === 'available' ? ('live' as const) : ('mock' as const),
       enabled: false,
-      config: c.key === 'airtable' ? AIRTABLE_DEFAULT_CONFIG : {},
+      config: DEFAULT_CONNECTOR_CONFIGS[c.key] ?? {},
     })),
   );
 

@@ -185,6 +185,7 @@ export function AdminPage() {
         )}
       </Card>
       <SettingsCard />
+      <DemoDataCard />
       <Card title="Journal d’audit (immuable)">
         <table className="w-full text-[13px]">
           <tbody className="divide-y divide-border">
@@ -271,6 +272,49 @@ function SettingsCard() {
           ))}
         </dl>
       )}
+    </Card>
+  );
+}
+
+function DemoDataCard() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [typed, setTyped] = useState('');
+  const q = useQuery({ queryKey: ['demo-data'], queryFn: () => api<{ orgs: number; real: number }>('/api/admin/demo-data') });
+  const purge = useMutation({
+    mutationFn: () => api<{ organizations: number; contacts: number; signals: number }>('/api/admin/demo-data', { method: 'DELETE', body: { confirm: 'SUPPRIMER' } }),
+    onSuccess: (r) => {
+      toast(`Données de démo supprimées : ${r.organizations} officines, ${r.contacts} contacts, ${r.signals} signaux.`);
+      setOpen(false);
+      setTyped('');
+      qc.invalidateQueries();
+    },
+    onError: (e) => toast(e.message, 'error'),
+  });
+  if (!q.data) return null;
+  return (
+    <Card title="Données de démonstration" className="mb-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-[13px]">
+        <p>
+          {q.data.orgs > 0 ? (
+            <><strong>{q.data.orgs.toLocaleString('fr-FR')}</strong> officines fictives (badge « démo ») cohabitent avec <strong>{q.data.real.toLocaleString('fr-FR')}</strong> officines réelles. Supprimez-les quand les connecteurs alimentent la base.</>
+          ) : (
+            <>Aucune donnée de démo : la base ne contient que des données réelles ({q.data.real.toLocaleString('fr-FR')} officines).</>
+          )}
+        </p>
+        {q.data.orgs > 0 && <Button variant="ghost" className="text-danger" onClick={() => setOpen(true)}>Supprimer les données de démo</Button>}
+      </div>
+      <Dialog
+        open={open}
+        onOpenChange={setOpen}
+        title="Supprimer définitivement les données de démo ?"
+        description={`Les ${q.data.orgs} officines fictives, leurs contacts, signaux, scores, entrées de blacklist et éléments d’envoi seront supprimés. Les données réelles (FINESS, RPPS, connecteurs) ne sont pas touchées. Action irréversible, tracée dans le journal d’audit.`}
+        footer={<><Button variant="ghost" onClick={() => setOpen(false)}>Annuler</Button><Button variant="danger" disabled={typed !== 'SUPPRIMER' || purge.isPending} onClick={() => purge.mutate()}>Supprimer</Button></>}
+      >
+        <Label>Tapez SUPPRIMER pour confirmer</Label>
+        <Input value={typed} onChange={(e) => setTyped(e.target.value)} autoFocus />
+      </Dialog>
     </Card>
   );
 }

@@ -25,6 +25,7 @@ export const organizationRoutes: FastifyPluginAsyncZod = async (app) => {
     signal: z.string().regex(/^[a-z0-9_]+$/).optional(),
     customer: z.enum(['prospect', 'client', 'ex_client']).optional(),
     hardTrigger: z.coerce.boolean().optional(),
+    data: z.enum(['all', 'real', 'demo']).default('all'),
     sort: z.enum(Object.keys(SORTS) as [keyof typeof SORTS, ...Array<keyof typeof SORTS>]).default('total'),
     order: z.enum(['asc', 'desc']).default('desc'),
     page: z.coerce.number().int().min(1).default(1),
@@ -47,6 +48,8 @@ export const organizationRoutes: FastifyPluginAsyncZod = async (app) => {
     if (qs.department) where.push(eq(organizations.department, qs.department));
     if (qs.signal) where.push(eq(scores.topSignalKey, qs.signal));
     if (qs.customer) where.push(eq(organizations.customerStatus, qs.customer));
+    if (qs.data === 'real') where.push(eq(organizations.isDemo, false));
+    if (qs.data === 'demo') where.push(eq(organizations.isDemo, true));
     if (qs.hardTrigger) where.push(sql`jsonb_array_length(coalesce(${scores.hardTriggers}, '[]'::jsonb)) > 0`);
     if (qs.suppression === 'none') where.push(sql`${suppressedKeys} is null`);
     if (qs.suppression === 'only') where.push(sql`${suppressedKeys} is not null`);
@@ -66,6 +69,7 @@ export const organizationRoutes: FastifyPluginAsyncZod = async (app) => {
           status: organizations.status,
           customerStatus: organizations.customerStatus,
           finessEt: organizations.finessEt,
+          isDemo: organizations.isDemo,
           siret: organizations.siret,
           lastRevenue: organizations.lastRevenue,
           fiscalYearEnd: organizations.fiscalYearEnd,

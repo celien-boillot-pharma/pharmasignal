@@ -20,6 +20,7 @@ export interface Page<T> {
 export interface OrgRow {
   id: string;
   name: string;
+  isDemo?: boolean;
   city: string | null;
   department: string | null;
   groupement: string | null;
@@ -92,6 +93,7 @@ export interface OrgDetail {
     id: string;
     name: string;
     legalName: string | null;
+    isDemo?: boolean;
     finessEt: string | null;
     finessEj: string | null;
     siret: string | null;

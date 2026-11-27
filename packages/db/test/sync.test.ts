@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { and, eq, inArray, like, sql } from 'drizzle-orm';
 import type { OrgUpsert, SyncOutput } from '@pg/connectors';
-import { applySyncOutput, createDb, organizations, suppressionEntries, type Db } from '../src/index.js';
+import { applySyncOutput, contacts, createDb, identityMatches, organizations, signals, suppressionEntries, type Db } from '../src/index.js';
 
 const hasDb = !!process.env.DATABASE_URL;
 const SRC = `test_sync_${Date.now()}`;
@@ -12,7 +12,7 @@ const org = (finessEt: string, extra: Partial<OrgUpsert> = {}): OrgUpsert => ({
   postalCode: '69001', city: 'LYON', inseeCode: '69381', department: '69', lat: null, lng: null, phone: null,
   status: 'active', openedAt: null, closedAt: null, category: '620', ...extra,
 });
-const out = (p: Partial<SyncOutput>): SyncOutput => ({ organizations: [], suppressions: [], ownedLists: [], links: [], read: 0, notes: [], ...p });
+const out = (p: Partial<SyncOutput>): SyncOutput => ({ organizations: [], contacts: [], signals: [], suppressions: [], ownedLists: [], links: [], read: 0, notes: [], ...p });
 
 describe.skipIf(!hasDb)('sync engine (integration, local dev DB)', () => {
   let db: Db;
@@ -24,11 +24,14 @@ describe.skipIf(!hasDb)('sync engine (integration, local dev DB)', () => {
   afterAll(async () => {
     const ids = (await db.select({ id: organizations.id }).from(organizations).where(inArray(organizations.finessEt, [f1, f2]))).map((r) => r.id);
     if (ids.length) {
+      await db.delete(signals).where(inArray(signals.organizationId, ids));
+      await db.delete(contacts).where(inArray(contacts.organizationId, ids));
       await db.delete(suppressionEntries).where(inArray(suppressionEntries.organizationId, ids));
       await db.execute(sql`delete from field_provenance where entity_id in ${sql.raw(`('${ids.join("','")}')`)}`);
       await db.delete(organizations).where(inArray(organizations.id, ids));
     }
     await db.delete(suppressionEntries).where(like(suppressionEntries.source, 'test_sync_%'));
+    await db.delete(identityMatches).where(like(identityMatches.source, 'test_sync_%'));
     await pool.end();
   });
 
@@ -62,5 +65,32 @@ describe.skipIf(!hasDb)('sync engine (integration, local dev DB)', () => {
     expect(active).toHaveLength(1);
     const removed = await db.select().from(suppressionEntries).where(and(eq(suppressionEntries.source, SRC), sql`${suppressionEntries.removedAt} is not null`));
     expect(removed[0]?.removedReason).toContain('Plus présent');
+  });
+
+  it('creates contacts by RPPS, links signals by email, queues unknown emails for review', async () => {
+    const c = await applySyncOutput(db, SRC, out({ contacts: [{ finess: f2, rpps: `R${f2}`, firstName: 'Test', lastName: 'Fictif', role: 'titulaire', email: `contact-${f2}@exemple.test`, phone: null, isDecisionMaker: true }] }));
+    expect(c.contactsCreated).toBe(1);
+    const again = await applySyncOutput(db, SRC, out({ contacts: [{ finess: f2, rpps: `R${f2}`, firstName: 'Test', lastName: 'Fictif', role: 'titulaire', email: null, phone: null, isDecisionMaker: true }] }));
+    expect(again.contactsCreated).toBe(0);
+    const sig = (email: string, k: string) => ({ typeKey: 'simulator_completed', occurredAt: '2026-11-20T10:00:00Z', email, evidence: { excerpt: 'test' }, dedupKey: `${SRC}:${k}` });
+    const s = await applySyncOutput(db, SRC, out({ signals: [sig(`CONTACT-${f2}@exemple.test`, 'a'), sig('inconnu@exemple.test', 'b')] }));
+    expect(s.signalsCreated).toBe(1);
+    expect(s.pendingReview).toBe(1);
+    const s2 = await applySyncOutput(db, SRC, out({ signals: [sig(`contact-${f2}@exemple.test`, 'a'), sig('inconnu@exemple.test', 'b')] }));
+    expect(s2.signalsCreated).toBe(0);
+    expect(s2.pendingReview).toBe(0);
+  });
+
+  it('adds additive suppressions once, with expiry, and never removes them', async () => {
+    const fact = { listKey: 'pas_interesse', email: `contact-${f2}@exemple.test`, reason: 'test', externalRef: 'inbound:1', ttlDays: 30 };
+    const a = await applySyncOutput(db, SRC, out({ suppressions: [fact] }));
+    expect(a.suppressionsAdded).toBe(1);
+    const b = await applySyncOutput(db, SRC, out({ suppressions: [fact] }));
+    expect(b.suppressionsAdded).toBe(0);
+    const [row] = await db.select().from(suppressionEntries).where(and(eq(suppressionEntries.source, SRC), eq(suppressionEntries.externalRef, 'inbound:1')));
+    expect(row?.organizationId).not.toBeNull();
+    expect(row?.expiresAt).not.toBeNull();
+    const c = await applySyncOutput(db, SRC, out({ suppressions: [] }));
+    expect(c.removed).toBe(0);
   });
 });

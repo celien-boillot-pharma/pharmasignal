@@ -238,7 +238,7 @@ export const syncRuns = pgTable(
     estimatedCost: numeric('estimated_cost', { mode: 'number' }).notNull().default(0),
     error: text('error'),
     trigger: text('trigger', { enum: ['schedule', 'manual'] }).notNull().default('manual'),
-    details: jsonb('details').$type<{ notes?: string[]; removed?: number; unmatched?: number; unmatchedSample?: string[]; organizationsCreated?: number; organizationsUpdated?: number; closed?: number }>(),
+    details: jsonb('details').$type<{ notes?: string[]; removed?: number; unmatched?: number; unmatchedSample?: string[]; organizationsCreated?: number; organizationsUpdated?: number; closed?: number; contactsCreated?: number; signalsCreated?: number; pendingReview?: number }>(),
   },
   (t) => [index('sync_runs_connector_idx').on(t.connectorKey, t.startedAt)],
 );
@@ -496,7 +496,7 @@ export const identityMatches = pgTable(
     externalLabel: text('external_label').notNull(),
     externalData: jsonb('external_data').$type<Record<string, string | null>>().notNull().default({}),
     candidateOrgId: uuid('candidate_org_id').references(() => organizations.id),
-    method: text('method', { enum: ['finess', 'siret', 'siren_cp', 'phone', 'domain', 'fuzzy'] }).notNull(),
+    method: text('method', { enum: ['finess', 'siret', 'siren_cp', 'phone', 'domain', 'fuzzy', 'email'] }).notNull(),
     confidence: doublePrecision('confidence').notNull(),
     status: text('status', { enum: ['pending', 'accepted', 'rejected', 'new_org'] }).notNull().default('pending'),
     decidedBy: uuid('decided_by').references(() => users.id),

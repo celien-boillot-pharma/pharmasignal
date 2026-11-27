@@ -4,7 +4,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { adapterFor, withDefaultMappings } from '@pg/connectors';
 import { connectorContext, connectors, credentials, suppressionEntries, syncRuns, systemState } from '@pg/db';
-import { airtableConfigSchema, CATALOG_BY_KEY, hubspotConfigSchema, mcpConfigSchema, type ConnectorCatalogEntry } from '@pg/shared';
+import { airtableConfigSchema, brevoConfigSchema, CATALOG_BY_KEY, catalogKeyFor, hubspotConfigSchema, lemlistConfigSchema, mcpConfigSchema, webflowConfigSchema, type ConnectorCatalogEntry } from '@pg/shared';
 import { encryptSecret } from '../crypto.js';
 import type { Env } from '../env.js';
 import { enqueueSync } from '../queue.js';
@@ -36,13 +36,16 @@ export function nextRun(cron: string | null, enabled: boolean): string | null {
 
 function configSchemaFor(key: string) {
   if (key === 'hubspot') return hubspotConfigSchema;
-  if (key === 'airtable') return airtableConfigSchema;
+  if (key === 'airtable' || key.startsWith('airtable_')) return airtableConfigSchema;
+  if (key === 'webflow') return webflowConfigSchema;
+  if (key === 'brevo') return brevoConfigSchema;
+  if (key === 'lemlist') return lemlistConfigSchema;
   if (key.startsWith('mcp_')) return mcpConfigSchema;
   return z.object({}).passthrough();
 }
 
 export const connectorRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app, { env }) => {
-  const catalogFor = (row: { key: string; label: string; kind: string }) => (row.kind === 'mcp' ? MCP_CATALOG(row.label) : CATALOG_BY_KEY.get(row.key));
+  const catalogFor = (row: { key: string; label: string; kind: string }) => (row.kind === 'mcp' ? MCP_CATALOG(row.label) : CATALOG_BY_KEY.get(catalogKeyFor(row.key)));
 
   app.get('/api/connectors', { config: { auth: ALL } }, async (req) => {
     const isAdmin = req.user!.role === 'admin';
@@ -227,10 +230,29 @@ export const connectorRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app, 
     },
   );
 
+  // Additional Airtable tables (key `airtable_*`): same read-only adapter, its own base/table/mapping.
+  // The token falls back to the main Airtable connector's token (connectorContext).
+  app.post(
+    '/api/connectors/airtable',
+    {
+      config: { auth: ADMINS },
+      schema: { body: z.object({ label: z.string().trim().min(2).max(60), baseId: z.string().regex(/^app[A-Za-z0-9]{14}$/), tableId: z.string().trim().min(3).max(80) }) },
+    },
+    async (req, reply) => {
+      const slug = req.body.label.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 30) || 'table';
+      const key = `airtable_${slug}`;
+      if (await loadRow(key)) return reply.code(409).send({ error: 'exists', message: 'Une table Airtable porte déjà ce nom.' });
+      const config = airtableConfigSchema.parse({ baseId: req.body.baseId, tableId: req.body.tableId, defaultListKey: 'manuel' });
+      await app.db.insert(connectors).values({ key, label: `Airtable · ${req.body.label}`, kind: 'builtin', mode: 'live', enabled: false, scheduleCron: '0 */4 * * *', config });
+      await app.audit(req, 'connector.create', 'connector', key, null, { baseId: req.body.baseId, tableId: req.body.tableId });
+      return { key };
+    },
+  );
+
   app.delete('/api/connectors/:key', { config: { auth: ADMINS }, schema: { params: keyParam } }, async (req, reply) => {
     const row = await loadRow(req.params.key);
     if (!row) return reply.code(404).send({ error: 'not_found', message: 'Connecteur inconnu.' });
-    if (row.kind !== 'mcp') return reply.code(400).send({ error: 'builtin', message: 'Un connecteur intégré se désactive, il ne se supprime pas.' });
+    if (row.kind !== 'mcp' && !row.key.startsWith('airtable_')) return reply.code(400).send({ error: 'builtin', message: 'Un connecteur intégré se désactive, il ne se supprime pas.' });
     await app.db.delete(credentials).where(like(credentials.key, `${row.key}:%`));
     await app.db
       .update(suppressionEntries)

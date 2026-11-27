@@ -30,6 +30,32 @@ export interface SuppressionFact {
   email?: string | null;
   reason: string;
   externalRef: string;
+  /** Additive facts only (not re-synchronized): expiry in days, e.g. inbound leads 30 d. */
+  ttlDays?: number | null;
+}
+
+export interface ContactUpsert {
+  finess: string;
+  rpps: string | null;
+  firstName: string | null;
+  lastName: string | null;
+  role: 'titulaire' | 'co_titulaire' | 'adjoint' | 'preparateur' | 'autre';
+  email: string | null;
+  phone: string | null;
+  isDecisionMaker: boolean;
+}
+
+export interface SignalFact {
+  typeKey: string;
+  occurredAt: string;
+  finess?: string | null;
+  siret?: string | null;
+  email?: string | null;
+  /** Free text used for identity review when no organization matches (e.g. pharmacy name). */
+  label?: string | null;
+  evidence: { excerpt?: string; url?: string; value?: string };
+  dedupKey: string;
+  confidence?: number;
 }
 
 export interface LinkFact {
@@ -40,6 +66,8 @@ export interface LinkFact {
 
 export interface SyncOutput {
   organizations: OrgUpsert[];
+  contacts: ContactUpsert[];
+  signals: SignalFact[];
   suppressions: SuppressionFact[];
   /** Lists fully owned by this run: entries of these lists from this source that are not re-emitted get removed. */
   ownedLists: string[];
@@ -48,11 +76,15 @@ export interface SyncOutput {
   notes: string[];
 }
 
-export const emptyOutput = (): SyncOutput => ({ organizations: [], suppressions: [], ownedLists: [], links: [], read: 0, notes: [] });
+export const emptyOutput = (): SyncOutput => ({ organizations: [], contacts: [], signals: [], suppressions: [], ownedLists: [], links: [], read: 0, notes: [] });
+
+/** Persistent incremental cursor, stored in `connectors.cursor`. */
+export type Cursor = Record<string, unknown> | null;
 
 export interface ConnectorContext {
   secrets: Record<string, string>;
   config: Record<string, unknown>;
+  cursor?: Cursor;
   fetch?: typeof fetch;
   signal?: AbortSignal;
   log?: (msg: string) => void;
@@ -68,5 +100,5 @@ export interface HealthResult {
 export interface ConnectorAdapter {
   key: string;
   health(ctx: ConnectorContext): Promise<HealthResult>;
-  run(ctx: ConnectorContext): Promise<SyncOutput>;
+  run(ctx: ConnectorContext): Promise<SyncOutput & { nextCursor?: Cursor }>;
 }

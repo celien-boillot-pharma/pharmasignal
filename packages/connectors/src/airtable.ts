@@ -61,6 +61,7 @@ export const airtableAdapter: ConnectorAdapter = {
     const { cfg, baseId, tableId } = target(ctx);
     const out = emptyOutput();
     const motifMap = new Map(cfg.motifs.map((m) => [m.value, m.listKey]));
+    const statusMap = new Map(cfg.statusMap.map((m) => [m.value, m.listKey]));
     const active = new Set(cfg.activeStatuses);
     const lists = new Set<string>();
     let offset: string | undefined;
@@ -73,16 +74,20 @@ export const airtableAdapter: ConnectorAdapter = {
       });
       for (const r of page.records) {
         out.read += 1;
-        const status = asText(r.fields[cfg.statusField]);
+        const status = cfg.statusField ? asText(r.fields[cfg.statusField]) : null;
         if (active.size && (!status || !active.has(status))) continue;
-        const finess = normFiness(asText(r.fields[cfg.finessField]));
+        const finess = cfg.finessField ? normFiness(asText(r.fields[cfg.finessField])) : null;
         const siret = normSiret(asText(r.fields[cfg.siretField]));
         if (!finess && !siret) {
           skipped += 1;
           continue;
         }
-        const motif = asText(r.fields[cfg.motifField]) ?? '';
-        const listKey = (motifMap.has(motif) ? motifMap.get(motif) : suggestListForAirtableMotif(motif)) ?? cfg.defaultListKey;
+        const motif = cfg.motifField ? (asText(r.fields[cfg.motifField]) ?? '') : '';
+        const listKey = status && statusMap.has(status)
+          ? statusMap.get(status)
+          : cfg.motifField
+            ? ((motifMap.has(motif) ? motifMap.get(motif) : suggestListForAirtableMotif(motif)) ?? cfg.defaultListKey)
+            : cfg.defaultListKey;
         if (!listKey) continue;
         lists.add(listKey);
         out.suppressions.push({ listKey, finess, siret, reason: `Airtable : ${status ?? ''}${motif ? ` — ${motif}` : ''}`, externalRef: `record:${r.id}` });

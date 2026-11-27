@@ -1,7 +1,11 @@
 import { airtableAdapter } from './airtable.js';
+import { brevoAdapter } from './brevo.js';
 import { finessAdapter } from './finess.js';
 import { hubspotAdapter } from './hubspot.js';
+import { lemlistAdapter } from './lemlist.js';
 import { mcpAdapter } from './mcp.js';
+import { rppsAdapter } from './rpps.js';
+import { webflowAdapter } from './webflow.js';
 import type { ConnectorAdapter } from './types.js';
 
 export * from './types.js';
@@ -9,9 +13,16 @@ export * from './http.js';
 export { mapPmej, streamPmej, latestResource, departmentFromInsee } from './finess.js';
 export { discoverHubspot, withDefaultMappings } from './hubspot.js';
 export { classifyTool, listMcpTools, resultJson } from './mcp.js';
+export { mapRppsRow, rppsUrl } from './rpps.js';
+export { groupForms, mapSubmission } from './webflow.js';
+export { listLemlistCampaigns, type LemlistCampaign } from './lemlist.js';
+// NOTE: the lemlist write client is intentionally NOT exported here: import '@pg/connectors/push' explicitly.
 
 /** Built-in adapters by key; MCP connectors (key `mcp_*`) all use the generic MCP adapter. */
 export function adapterFor(key: string): ConnectorAdapter | null {
   if (key.startsWith('mcp_')) return mcpAdapter;
-  return ({ finess: finessAdapter, hubspot: hubspotAdapter, airtable: airtableAdapter } as Record<string, ConnectorAdapter>)[key] ?? null;
+  if (key.startsWith('airtable_')) return airtableAdapter;
+  return (
+    ({ finess: finessAdapter, hubspot: hubspotAdapter, airtable: airtableAdapter, rpps: rppsAdapter, webflow: webflowAdapter, brevo: brevoAdapter, lemlist: lemlistAdapter } as Record<string, ConnectorAdapter>)[key] ?? null
+  );
 }

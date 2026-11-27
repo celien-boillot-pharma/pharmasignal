@@ -1,9 +1,10 @@
-import { createDb } from '@pg/db';
+import { createDb, ensureCatalogConnectors } from '@pg/db';
 import { buildApp } from './app.js';
 import { loadEnv } from './env.js';
 
 const env = loadEnv();
 const { db, pool } = createDb(env.DATABASE_URL);
+await ensureCatalogConnectors(db);
 const app = await buildApp(env, db);
 
 const shutdown = async (): Promise<void> => {

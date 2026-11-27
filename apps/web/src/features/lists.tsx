@@ -43,7 +43,8 @@ interface Member {
 export interface Campaign {
   id: string;
   name: string;
-  steps: number;
+  steps?: number;
+  status?: string;
 }
 
 export const useCampaigns = () => useQuery({ queryKey: ['campaigns'], queryFn: () => api<{ mock: boolean; campaigns: Campaign[] }>('/api/lemlist/campaigns'), staleTime: 5 * 60_000 });
@@ -255,7 +256,7 @@ export function PrepareSendDialog({ list, open, onOpenChange }: { list: Pick<Lis
     >
       <Label>Campagne lemlist</Label>
       <Select className="w-full" value={campaign} onChange={(e) => setCampaign(e.target.value)}>
-        {campaigns.data?.campaigns.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.steps} étapes)</option>)}
+        {campaigns.data?.campaigns.map((c) => <option key={c.id} value={c.id}>{c.name}{c.steps ? ` (${c.steps} étapes)` : c.status ? ` · ${c.status}` : ""}</option>)}
       </Select>
       {campaigns.data?.mock && <p className="mt-2 text-xs text-muted">Campagnes simulées : le connecteur lemlist n’est pas encore branché.</p>}
     </Dialog>

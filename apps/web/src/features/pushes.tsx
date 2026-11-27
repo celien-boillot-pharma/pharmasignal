@@ -53,7 +53,7 @@ interface BatchDetail {
   approverName: string | null;
   approvedAt: string | null;
   createdAt: string;
-  campaign: { id: string; name: string; steps: number } | null;
+  campaign: { id: string; name: string; steps?: number } | null;
   dailyCap: number;
   items: Item[];
 }
@@ -167,11 +167,16 @@ export function PushReviewPage({ id }: { id: string }) {
     onError: (e) => toast(e.message, 'error'),
   });
   const action = useMutation({
-    mutationFn: (a: 'approve' | 'cancel' | 'push') => api<{ pushed?: number; blocked?: number; deferred?: number }>(`/api/push-batches/${id}/${a}`, { method: 'POST' }),
+    mutationFn: (a: 'approve' | 'cancel' | 'push') => api<{ pushed?: number; blocked?: number; deferred?: number; duplicates?: number; failed?: number; dryRun?: boolean }>(`/api/push-batches/${id}/${a}`, { method: 'POST' }),
     onSuccess: (r, a) => {
       if (a === 'approve') toast('Envoi validé. Vous pouvez lancer l’envoi.');
       if (a === 'cancel') toast('Envoi annulé.');
-      if (a === 'push') toast(`Simulation terminée : ${r.pushed} poussés, ${r.blocked} bloqués au contrôle final, ${r.deferred} reportés (plafond).`);
+      if (a === 'push')
+        toast(
+          `${r.dryRun ? 'Simulation terminée' : 'Envoi lemlist terminé'} : ${r.pushed} poussés, ${r.blocked} bloqués au contrôle final, ${r.deferred} reportés (plafond)` +
+            (r.dryRun ? '.' : `, ${r.duplicates ?? 0} déjà dans lemlist, ${r.failed ?? 0} en échec.`),
+          r.failed ? 'error' : 'success',
+        );
       invalidate();
     },
     onError: (e) => toast(e.message, 'error'),
@@ -208,8 +213,10 @@ export function PushReviewPage({ id }: { id: string }) {
   };
   const push = async () => {
     const ok = await confirm({
-      title: 'Lancer l’envoi (simulation) ?',
-      description: `Contrôle de dernière minute des blacklists, puis envoi simulé de ${stats.included} contacts (plafond : ${b.dailyCap}/jour pour cette campagne).`,
+      title: b.dryRun ? 'Lancer l’envoi (simulation) ?' : `Pousser ${stats.included} contacts dans lemlist ?`,
+      description: b.dryRun
+        ? `Contrôle de dernière minute des blacklists, puis envoi simulé de ${stats.included} contacts (plafond : ${b.dailyCap}/jour pour cette campagne).`
+        : `Envoi RÉEL vers la campagne « ${b.campaign?.name} » après contrôle de dernière minute des blacklists (plafond : ${b.dailyCap}/jour). Les leads ajoutés entrent dans la séquence lemlist.`,
       confirmLabel: 'Lancer',
     });
     if (ok) action.mutate('push');
@@ -234,7 +241,8 @@ export function PushReviewPage({ id }: { id: string }) {
           <div className="flex gap-2">
             {['pending_review', 'approved'].includes(b.status) && <Button variant="ghost" onClick={async () => (await confirm({ title: 'Annuler cet envoi ?', confirmLabel: 'Annuler l’envoi', danger: true })) && action.mutate('cancel')}><XCircle size={14} /> Annuler</Button>}
             {b.status === 'pending_review' && <Button variant="primary" onClick={approve} disabled={action.isPending}><ShieldCheck size={14} /> Valider ({stats.included})</Button>}
-            {b.status === 'approved' && <Button variant="primary" onClick={push} disabled={action.isPending}><Rocket size={14} /> Lancer l’envoi (simulation)</Button>}
+            {b.status === 'approved' && <Button variant="primary" onClick={push} disabled={action.isPending}><Rocket size={14} /> {b.dryRun ? 'Lancer l’envoi (simulation)' : 'Pousser dans lemlist'}</Button>}
+            {b.status === 'partially_failed' && <Button onClick={push} disabled={action.isPending}><Rocket size={14} /> Relancer les reportés</Button>}
             {['pushed', 'partially_failed'].includes(b.status) && <Button onClick={() => navigate({ to: '/envois' })}>Retour aux envois</Button>}
           </div>
         )}

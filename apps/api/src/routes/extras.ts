@@ -4,6 +4,8 @@ import { z } from 'zod';
 import {
   activeSuppression,
   compileCondition,
+  contacts,
+  recomputeScores,
   getActiveConfig,
   identityMatches,
   organizations,
@@ -137,19 +139,48 @@ export const extraRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app, { en
     '/api/identity/matches/:id/decide',
     {
       config: { auth: EDITORS },
-      schema: { params: z.object({ id: z.string().uuid() }), body: z.object({ decision: z.enum(['accepted', 'rejected', 'new_org']), note: z.string().max(300).optional() }) },
+      schema: {
+        params: z.object({ id: z.string().uuid() }),
+        body: z.object({ decision: z.enum(['accepted', 'rejected', 'new_org']), organizationId: z.string().uuid().optional(), note: z.string().max(300).optional() }),
+      },
     },
     async (req, reply) => {
       const [m] = await app.db.select().from(identityMatches).where(eq(identityMatches.id, req.params.id));
       if (!m) return reply.code(404).send({ error: 'not_found', message: 'Rapprochement introuvable.' });
       if (m.status !== 'pending') return reply.code(409).send({ error: 'decided', message: 'Déjà traité.' });
+      const orgId = req.body.organizationId ?? m.candidateOrgId;
+      if (req.body.decision === 'accepted' && !orgId) return reply.code(400).send({ error: 'org', message: 'Choisissez l’officine à rattacher.' });
+      if (orgId && req.body.organizationId) {
+        const [o] = await app.db.select({ id: organizations.id }).from(organizations).where(and(eq(organizations.id, orgId), isNull(organizations.deletedAt)));
+        if (!o) return reply.code(404).send({ error: 'org', message: 'Officine introuvable.' });
+      }
       const [after] = await app.db
         .update(identityMatches)
-        .set({ status: req.body.decision, decidedBy: req.user!.id, decidedAt: new Date(), note: req.body.note ?? null })
+        .set({ status: req.body.decision, candidateOrgId: orgId ?? null, decidedBy: req.user!.id, decidedAt: new Date(), note: req.body.note ?? null })
         .where(eq(identityMatches.id, m.id))
         .returning();
-      await app.audit(req, `identity.${req.body.decision}`, 'identity_match', m.id, m, after);
-      return after;
+      // Accepting releases the pending signal and remembers the email as a contact, so the next occurrences match on their own.
+      let signalCreated = false;
+      if (req.body.decision === 'accepted' && orgId) {
+        const data = (m.externalData ?? {}) as Record<string, string | null>;
+        if (data.signal) {
+          const p = JSON.parse(data.signal) as { typeKey: string; occurredAt: string; evidence: Record<string, unknown>; dedupKey: string; confidence?: number };
+          const r = await app.db
+            .insert(signals)
+            .values({ organizationId: orgId, signalTypeKey: p.typeKey, occurredAt: new Date(p.occurredAt), source: m.source, evidence: p.evidence, confidence: p.confidence ?? 1, dedupKey: p.dedupKey })
+            .onConflictDoNothing()
+            .returning({ id: signals.id });
+          signalCreated = r.length > 0;
+        }
+        const email = data.email?.toLowerCase();
+        if (email) {
+          const [known] = await app.db.select({ id: contacts.id }).from(contacts).where(and(eq(contacts.organizationId, orgId), sql`lower(${contacts.email}) = ${email}`));
+          if (!known) await app.db.insert(contacts).values({ organizationId: orgId, email, emailStatus: 'unknown', role: 'autre', isDecisionMaker: false });
+        }
+        if (signalCreated) await recomputeScores(app.db, new Date(), [orgId]);
+      }
+      await app.audit(req, `identity.${req.body.decision}`, 'identity_match', m.id, m, { ...after, signalCreated });
+      return { ...after, signalCreated };
     },
   );
 

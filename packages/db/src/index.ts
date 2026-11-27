@@ -17,3 +17,4 @@ export * from './lists-service.js';
 export * from './crypto.js';
 export * from './rules-service.js';
 export * from './sync-service.js';
+export * from './catalog-service.js';

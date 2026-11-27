@@ -18,6 +18,7 @@ export const orgSearchSchema = z.object({
   department: z.string().optional().catch(undefined),
   suppression: z.enum(['any', 'none', 'only']).optional().catch(undefined),
   customer: z.enum(['prospect', 'client', 'ex_client']).optional().catch(undefined),
+  data: z.enum(['real', 'demo']).optional().catch(undefined),
   hardTrigger: z.boolean().optional().catch(undefined),
   sort: z.enum(['total', 'fit', 'intent', 'name', 'city', 'department', 'signal_at']).optional().catch(undefined),
   order: z.enum(['asc', 'desc']).optional().catch(undefined),
@@ -78,7 +79,7 @@ export function OrganizationsPage({ search }: { search: OrgSearch }) {
     queryKey: ['organizations', { ...search, page, sort, order }],
     queryFn: () =>
       api<Page<OrgRow>>('/api/organizations', {
-        query: { q: search.q, temperature: search.temperature, department: search.department, suppression: search.suppression, customer: search.customer, hardTrigger: search.hardTrigger, sort, order, page, pageSize },
+        query: { q: search.q, temperature: search.temperature, department: search.department, suppression: search.suppression, customer: search.customer, data: search.data, hardTrigger: search.hardTrigger, sort, order, page, pageSize },
       }),
     placeholderData: keepPreviousData,
   });
@@ -109,7 +110,7 @@ export function OrganizationsPage({ search }: { search: OrgSearch }) {
         header: () => <SortHead k="name">Officine</SortHead>,
         cell: ({ row: { original: o } }) => (
           <div className="min-w-0">
-            <p className="truncate font-medium">{o.name}</p>
+            <p className="flex items-center gap-1.5 truncate font-medium">{o.name}{o.isDemo && <Badge className="shrink-0 px-1 py-0 text-[10px]">démo</Badge>}</p>
             <p className="truncate text-[11px] text-muted">FINESS {o.finessEt ?? '—'}{o.groupement ? ` · ${o.groupement}` : ''}</p>
           </div>
         ),
@@ -243,6 +244,11 @@ export function OrganizationsPage({ search }: { search: OrgSearch }) {
             <option value="client">Clients</option>
             <option value="ex_client">Ex-clients</option>
           </Select>
+          <Select value={search.data ?? ''} onChange={(e) => setSearch({ data: (e.target.value || undefined) as OrgSearch['data'] })} aria-label="Origine des données">
+            <option value="">Réelles + démo</option>
+            <option value="real">Données réelles</option>
+            <option value="demo">Démo uniquement</option>
+          </Select>
           <button
             onClick={() => setSearch({ hardTrigger: search.hardTrigger ? undefined : true })}
             aria-pressed={!!search.hardTrigger}
@@ -250,7 +256,7 @@ export function OrganizationsPage({ search }: { search: OrgSearch }) {
           >
             <Zap size={13} /> Déclencheur actif
           </button>
-          {(search.q || search.temperature || search.department || search.suppression || search.customer || search.hardTrigger) && (
+          {(search.q || search.temperature || search.department || search.suppression || search.customer || search.data || search.hardTrigger) && (
             <Button variant="ghost" size="sm" onClick={() => { setQInput(''); navigate({ to: '/officines', search: {} }); }}>
               Réinitialiser
             </Button>

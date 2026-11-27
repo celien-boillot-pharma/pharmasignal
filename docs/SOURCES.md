@@ -750,6 +750,19 @@
 
 ---
 
+### Webflow (formulaires du site pharmagreen.fr) — statut : **vérifié (2026-11-27)**
+
+- Doc : developers.webflow.com/data/reference/forms (API Data v2).
+- Auth : `Authorization: Bearer <jeton de site>`, scope **`forms:read`** uniquement (lecture).
+- Endpoints utilisés : `GET /v2/sites/{site_id}/forms` (liste, champ `formElementId` commun à toutes les instances
+  d'un même formulaire) et `GET /v2/sites/{site_id}/form_submissions?elementId=…&limit=100&offset=…`
+  → `{ formSubmissions: [{ id, displayName, dateSubmitted, formResponse }], pagination: { total } }`.
+- Quotas : 60 requêtes/min (plan CMS/Business : 120). L'adaptateur fait une pause entre pages.
+- Coût : inclus dans l'abonnement Webflow.
+- Usage : simulateur terminé → signal `simulator_completed` ; formulaire de contact → `contact_form` ;
+  les deux → exclusion lemlist 30 j (`inbound_actif`). Rattachement par email ; sinon revue d'identité.
+  Le texte libre des messages n'est jamais copié (seul l'email et la date sont conservés).
+
 ### Calendly
 - **Statut** : ✅ vérifié. Auth, scopes, endpoints, webhooks, signature et rate limits sont confirmés sur developer.calendly.com. Le changement de plan pour les webhooks est confirmé par la FAQ développeur et par un message d'employé de novembre 2026.
 - **Doc officielle** :

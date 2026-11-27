@@ -126,6 +126,27 @@ describe.skipIf(!hasDb)('API (integration, local dev DB)', () => {
     const secret = await app.inject({ method: 'PUT', url: '/api/connectors/hubspot/secret', headers: h, payload: { field: 'token', value: 'abcdefghijk' } });
     expect(secret.statusCode).toBe(403);
     expect((await app.inject({ method: 'POST', url: '/api/connectors/hubspot/run', headers: h })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'DELETE', url: '/api/admin/demo-data', headers: h, payload: { confirm: 'SUPPRIMER' } })).statusCode).toBe(403);
+  });
+
+  it('requires the typed confirmation to purge demo data', async () => {
+    const h = { cookie: admin.cookie, origin, 'x-csrf-token': admin.csrf };
+    expect((await app.inject({ method: 'DELETE', url: '/api/admin/demo-data', headers: h, payload: { confirm: 'oui' } })).statusCode).toBe(400);
+    const counts = await app.inject({ method: 'GET', url: '/api/admin/demo-data', headers: h });
+    expect(counts.json()).toHaveProperty('orgs');
+  });
+
+  it('adds and deletes an extra Airtable table (validated ids)', async () => {
+    const h = { cookie: admin.cookie, origin, 'x-csrf-token': admin.csrf };
+    expect((await app.inject({ method: 'POST', url: '/api/connectors/airtable', headers: h, payload: { label: 'x y', baseId: 'nope', tableId: 'tblX' } })).statusCode).toBe(400);
+    const created = await app.inject({ method: 'POST', url: '/api/connectors/airtable', headers: h, payload: { label: `Test ${RUN}`, baseId: 'appAAAAAAAAAAAAAA', tableId: 'tblBBBBBBBBBBBBBB' } });
+    expect(created.statusCode).toBe(200);
+    const key = created.json().key as string;
+    expect(key).toMatch(/^airtable_test_/);
+    const list = await app.inject({ method: 'GET', url: '/api/connectors', headers: h });
+    const row = list.json().connectors.find((c: { key: string }) => c.key === key);
+    expect(row.fields.some((f: { key: string }) => f.key === 'token')).toBe(true);
+    expect((await app.inject({ method: 'DELETE', url: `/api/connectors/${key}`, headers: h })).statusCode).toBe(200);
   });
 
   it('rejects weak passwords', async () => {

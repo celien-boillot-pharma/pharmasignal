@@ -79,15 +79,65 @@ export const CONNECTOR_CATALOG: readonly ConnectorCatalogEntry[] = [
     ],
     defaultCron: '15 */4 * * *',
   },
-  { key: 'lemlist', label: 'lemlist', category: 'outbound', availability: 'planned', description: 'Statuts des leads, désinscriptions, Watch Lists, puis push validé.', feeds: ['Blacklists « En séquence », « Désinscrits », « Bounce »'], scopes: ['Clé API'], docsUrl: 'https://developer.lemlist.com/', fields: [], defaultCron: '30 */4 * * *' },
-  { key: 'brevo', label: 'Brevo', category: 'outbound', availability: 'planned', description: 'Désinscriptions et bounces de la séquence simulateur.', feeds: ['Blacklists « Désinscrits », « Bounce »'], scopes: ['Clé API (lecture)'], docsUrl: 'https://developers.brevo.com/', fields: [], defaultCron: '45 */4 * * *' },
+  {
+    key: 'webflow',
+    label: 'Webflow (site)',
+    category: 'crm',
+    availability: 'available',
+    description: 'Soumissions des formulaires de pharmagreen.fr : simulateur et contact. Leads inbound, jamais poussés dans lemlist.',
+    feeds: ['Signal « simulateur terminé »', 'Signal « demande sur le site »', 'Blacklist « Lead inbound actif » (30 j)'],
+    scopes: ['forms:read (site token)'],
+    docsUrl: 'https://developers.webflow.com/data/reference/forms/form-submissions/list-submissions-by-site',
+    fields: [
+      { key: 'token', label: 'Site token Webflow', type: 'secret', required: true, help: 'Site settings → Apps & integrations → API access → Generate API token, scope forms:read uniquement.' },
+      { key: 'siteId', label: 'ID du site', type: 'text', required: true, placeholder: '67a2…' },
+    ],
+    defaultCron: '0 * * * *',
+  },
+  {
+    key: 'brevo',
+    label: 'Brevo',
+    category: 'crm',
+    availability: 'available',
+    description: 'Séquence de relance du simulateur (liste dédiée) et désinscriptions.',
+    feeds: ['Signal « simulateur terminé »', 'Blacklist « Lead inbound actif »', 'Blacklist « Désinscrits » (permanent)'],
+    scopes: ['Clé API (lecture) — idéalement une clé dédiée'],
+    docsUrl: 'https://developers.brevo.com/reference/getcontacts-1',
+    fields: [{ key: 'apiKey', label: 'Clé API Brevo', type: 'secret', required: true, placeholder: 'xkeysib-…', help: 'Brevo → SMTP & API → Clés API. La clé n’a pas de scope : l’outil n’utilise que des lectures (garde dans le code).' }],
+    defaultCron: '45 */4 * * *',
+  },
+  {
+    key: 'lemlist',
+    label: 'lemlist',
+    category: 'outbound',
+    availability: 'available',
+    description: 'Destination des envois. En lecture : campagnes, leads en séquence, désinscriptions. L’envoi réel passe uniquement par l’écran Envois (validation humaine).',
+    feeds: ['Liste des campagnes pour les envois', 'Blacklist « En séquence lemlist »', 'Blacklist « Désinscrits »'],
+    scopes: ['Clé API lemlist'],
+    docsUrl: 'https://developer.lemlist.com/',
+    fields: [{ key: 'apiKey', label: 'Clé API lemlist', type: 'secret', required: true, help: 'lemlist → Settings → Integrations → API. Garde-fou : aucun envoi tant que LEMLIST_DRY_RUN=true.' }],
+    defaultCron: '30 */4 * * *',
+  },
   { key: 'calendly', label: 'Calendly', category: 'crm', availability: 'planned', description: 'RDV planifiés, annulés, no-show.', feeds: ['Blacklist « RDV planifié »'], scopes: ['PAT scopé lecture'], docsUrl: 'https://developer.calendly.com/', fields: [], defaultCron: '50 */4 * * *' },
-  { key: 'rpps', label: 'Annuaire Santé / RPPS', category: 'public', availability: 'planned', description: 'Titulaires et adjoints rattachés à chaque officine.', feeds: ['Contacts titulaires', 'Signal « nouveau titulaire »'], scopes: ['Aucun compte (fichiers) / clé API FHIR'], docsUrl: 'https://annuaire.sante.fr/', fields: [], defaultCron: '30 5 * * *' },
+  {
+    key: 'rpps',
+    label: 'Annuaire Santé / RPPS',
+    category: 'public',
+    availability: 'available',
+    description: 'Titulaires d’officine (extraction publique quotidienne, API tabulaire data.gouv), rattachés par n° FINESS.',
+    feeds: ['Contacts titulaires (nom, RPPS, téléphone et email de l’officine)', 'Signal « nouveau titulaire »'],
+    scopes: ['Aucun compte : données publiques'],
+    docsUrl: 'https://www.data.gouv.fr/datasets/69025e6c73d1f9b79ca3c365',
+    fields: [],
+    defaultCron: '30 5 * * *',
+  },
   { key: 'bodacc', label: 'BODACC', category: 'public', availability: 'planned', description: 'Cessions, dépôts des comptes, procédures collectives.', feeds: ['Signaux légaux'], scopes: ['Aucun compte'], docsUrl: 'https://bodacc-datadila.opendatasoft.com/', fields: [], defaultCron: '0 8 * * *' },
   { key: 'recherche_entreprises', label: 'Recherche d’entreprises', category: 'public', availability: 'planned', description: 'SIREN/SIRET, état administratif, dirigeants.', feeds: ['Complétion SIRET'], scopes: ['Aucun compte'], docsUrl: 'https://recherche-entreprises.api.gouv.fr/docs/', fields: [], defaultCron: '0 6 * * *' },
 ];
 
 export const CATALOG_BY_KEY = new Map(CONNECTOR_CATALOG.map((c) => [c.key, c]));
+/** Extra instances share their family's catalog entry: `airtable_*` → airtable, `mcp_*` → mcp. */
+export const catalogKeyFor = (key: string): string => (key.startsWith('airtable_') ? 'airtable' : key);
 
 // ─── Mapping configurations (editable in the UI) ───────────────────────────────
 
@@ -104,16 +154,44 @@ export type HubspotConfig = z.infer<typeof hubspotConfigSchema>;
 export const airtableConfigSchema = z.object({
   baseId: z.string().regex(/^app[A-Za-z0-9]{14}$/, 'ID de base Airtable invalide (app…)').optional(),
   tableId: z.string().min(1).max(100).optional(),
-  finessField: z.string().default('FINESS géographique'),
+  finessField: z.string().default(''),
   siretField: z.string().default('SIREN'),
   statusField: z.string().default('Statut'),
-  /** Only rows whose status is in this list are blacklisted. */
-  activeStatuses: z.array(z.string()).default(['Exclue', 'À vérifier']),
-  motifField: z.string().default('Motif principal'),
+  /** Only rows whose status is in this list are kept (empty = all rows). */
+  activeStatuses: z.array(z.string()).default([]),
+  /** Optional: status value → blacklist (e.g. « Ex-client » → ex_clients). Wins over motifs. */
+  statusMap: z.array(z.object({ value: z.string(), listKey })).default([]),
+  motifField: z.string().default(''),
   motifs: z.array(z.object({ value: z.string(), listKey })).default([]),
-  defaultListKey: listKey.default('manuel'),
+  /** Blacklist used when no status/motif mapping applies (client base → clients_actifs). */
+  defaultListKey: listKey.default('clients_actifs'),
 });
 export type AirtableConfig = z.infer<typeof airtableConfigSchema>;
+
+export const webflowConfigSchema = z.object({
+  siteId: z.string().regex(/^[a-f0-9]{24}$/, 'ID de site Webflow invalide').optional(),
+  /** Forms grouped by formElementId (all instances of a component), with their role. */
+  forms: z.array(z.object({ elementId: z.string(), name: z.string(), pages: z.array(z.string()).default([]), role: z.enum(['simulator', 'contact', 'ignore']) })).default([]),
+  lookbackDays: z.number().int().min(1).max(3650).default(365),
+  inboundExclusionDays: z.number().int().min(1).max(365).default(30),
+});
+export type WebflowConfig = z.infer<typeof webflowConfigSchema>;
+
+export const brevoConfigSchema = z.object({
+  /** Lists whose members completed the simulator (Webflow → Make → Brevo follow-up). */
+  simulatorListIds: z.array(z.number().int().positive()).default([]),
+  inboundExclusionDays: z.number().int().min(1).max(365).default(30),
+});
+export type BrevoConfig = z.infer<typeof brevoConfigSchema>;
+
+export const lemlistConfigSchema = z.object({
+  /** Campaign states whose leads are « en séquence » (frozen for any other outbound). */
+  activeLeadStates: z.array(z.string()).default(['imported', 'scanned', 'contacted', 'hooked', 'attracted', 'warmed', 'paused']),
+  syncSequences: z.boolean().default(true),
+});
+export type LemlistConfig = z.infer<typeof lemlistConfigSchema>;
+
+export const suggestWebflowRole = (name: string): 'simulator' | 'contact' | 'ignore' => (/simu/i.test(name) ? 'simulator' : /contact/i.test(name) ? 'contact' : 'ignore');
 
 export const mcpSourceSchema = z.object({
   id: z.string().max(40),
@@ -137,6 +215,9 @@ export const CRON_PRESETS = [
   { value: '0 */4 * * *', label: 'Toutes les 4 heures' },
   { value: '15 */4 * * *', label: 'Toutes les 4 heures (à h+15)' },
   { value: '0 5 * * *', label: 'Tous les jours à 5 h' },
+  { value: '30 5 * * *', label: 'Tous les jours à 5 h 30' },
+  { value: '30 */4 * * *', label: 'Toutes les 4 heures (à h+30)' },
+  { value: '45 */4 * * *', label: 'Toutes les 4 heures (à h+45)' },
   { value: '0 6 * * *', label: 'Tous les jours à 6 h' },
   { value: '0 6 * * 1', label: 'Tous les lundis à 6 h' },
 ] as const;

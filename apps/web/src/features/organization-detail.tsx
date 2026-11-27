@@ -85,6 +85,7 @@ export function OrganizationDetailPage({ id }: { id: string }) {
             <h1 className="text-xl font-semibold tracking-tight">{o.name}</h1>
             {s && <TemperatureBadge value={s.temperature} />}
             {o.status === 'closed' && <Badge tone="danger">Fermée</Badge>}
+            {o.isDemo && <Badge tone="warm">Donnée de démo (fictive)</Badge>}
             {o.customerStatus === 'client' && <Badge tone="brand">Client</Badge>}
             {o.customerStatus === 'ex_client' && <Badge>Ex-client</Badge>}
           </div>

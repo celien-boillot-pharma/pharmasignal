@@ -152,6 +152,37 @@ export const adminRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app) => {
     createdAt: users.createdAt,
   };
 
+  // ─── Demo data (600 fictitious pharmacies from the seed) ───────────────────────
+  app.get('/api/admin/demo-data', { config: { auth: ADMINS } }, async () => {
+    const r = await app.db.execute<{ orgs: number; real: number }>(
+      sql`select count(*) filter (where is_demo)::int as orgs, count(*) filter (where not is_demo)::int as real from organizations where deleted_at is null`,
+    );
+    return r.rows[0] ?? { orgs: 0, real: 0 };
+  });
+
+  /** Irreversible: deletes the demo pharmacies and everything attached to them. Real (FINESS) data is untouched. */
+  app.delete('/api/admin/demo-data', { config: { auth: ADMINS }, schema: { body: z.object({ confirm: z.literal('SUPPRIMER') }) } }, async (req) => {
+    const counts = await app.db.transaction(async (tx) => {
+      const demo = sql`(select id from organizations where is_demo)`;
+      const demoContacts = sql`(select id from contacts where organization_id in ${demo})`;
+      const del = async (q: ReturnType<typeof sql>) => (await tx.execute(q)).rowCount ?? 0;
+      const pushItemsN = await del(sql`delete from push_items where contact_id in ${demoContacts}`);
+      await del(sql`delete from push_batches b where not exists (select 1 from push_items i where i.batch_id = b.id)`);
+      await del(sql`delete from list_memberships where organization_id in ${demo}`);
+      const signalsN = await del(sql`delete from signals where organization_id in ${demo}`);
+      await del(sql`delete from score_history where organization_id in ${demo}`);
+      await del(sql`delete from scores where organization_id in ${demo}`);
+      const suppN = await del(sql`delete from suppression_entries where organization_id in ${demo} or contact_id in ${demoContacts}`);
+      await del(sql`update identity_matches set candidate_org_id = null where candidate_org_id in ${demo}`);
+      await del(sql`delete from field_provenance where entity_id in ${demo} or entity_id in ${demoContacts}`);
+      const contactsN = await del(sql`delete from contacts where organization_id in ${demo}`);
+      const orgsN = await del(sql`delete from organizations where is_demo`);
+      return { organizations: orgsN, contacts: contactsN, signals: signalsN, suppressions: suppN, pushItems: pushItemsN };
+    });
+    await app.audit(req, 'demo.purge', 'organization', 'demo', null, counts);
+    return counts;
+  });
+
   app.get('/api/admin/users', { config: { auth: ADMINS } }, async () =>
     app.db.select(publicUser).from(users).orderBy(users.createdAt),
   );

@@ -46,6 +46,7 @@ export function ConnectorsPage() {
   const q = useConnectors();
   const [selected, setSelected] = useState<string | null>(null);
   const [addMcp, setAddMcp] = useState(false);
+  const [addAirtable, setAddAirtable] = useState(false);
   const [view, setView] = useState<'web' | 'list'>('web');
   if (q.error) return <ErrorState error={q.error} />;
   const list = q.data?.connectors ?? [];
@@ -64,6 +65,11 @@ export function ConnectorsPage() {
                 <span className={cn('size-1.5 rounded-full', q.data.worker.alive ? 'bg-brand' : 'bg-warm')} />
                 {q.data.worker.alive ? 'Worker actif' : 'Worker arrêté'}
               </Badge>
+            )}
+            {can('admin') && (
+              <Button onClick={() => setAddAirtable(true)}>
+                <Plus size={14} /> Table Airtable
+              </Button>
             )}
             {can('admin') && (
               <Button variant="primary" onClick={() => setAddMcp(true)}>
@@ -113,6 +119,7 @@ export function ConnectorsPage() {
 
       {current && <ConnectorSheet connector={current} onClose={() => setSelected(null)} />}
       <AddMcpDialog open={addMcp} onOpenChange={setAddMcp} onCreated={(k) => setSelected(k)} />
+      <AddAirtableDialog open={addAirtable} onOpenChange={setAddAirtable} onCreated={(k) => setSelected(k)} />
     </>
   );
 }
@@ -186,7 +193,7 @@ function ConnectorSheet({ connector: c, onClose }: { connector: Connector; onClo
   const remove = useMutation({
     mutationFn: () => api(`/api/connectors/${c.key}`, { method: 'DELETE' }),
     onSuccess: () => {
-      toast('MCP supprimé. Ses entrées de blacklist ont été retirées.');
+      toast('Connecteur supprimé. Ses entrées de blacklist ont été retirées.');
       invalidate();
       onClose();
     },
@@ -207,8 +214,8 @@ function ConnectorSheet({ connector: c, onClose }: { connector: Connector; onClo
       footer={
         c.availability === 'available' && admin ? (
           <>
-            {c.kind === 'mcp' && (
-              <Button variant="ghost" className="mr-auto text-danger" onClick={async () => (await confirm({ title: `Supprimer le MCP « ${c.label} » ?`, description: 'Ses secrets sont effacés et les entrées de blacklist qu’il alimentait sont retirées (tracé).', danger: true, confirmLabel: 'Supprimer' })) && remove.mutate()}>
+            {(c.kind === 'mcp' || c.key.startsWith('airtable_')) && (
+              <Button variant="ghost" className="mr-auto text-danger" onClick={async () => (await confirm({ title: `Supprimer « ${c.label} » ?`, description: 'Ses secrets sont effacés et les entrées de blacklist qu’il alimentait sont retirées (tracé).', danger: true, confirmLabel: 'Supprimer' })) && remove.mutate()}>
                 <Trash2 size={14} /> Supprimer
               </Button>
             )}
@@ -374,7 +381,23 @@ function MappingTab({ c, admin, onSave }: { c: Connector; admin: boolean; onSave
     );
   }
   if (c.key === 'hubspot') return <HubspotMapping c={c} admin={admin} onSave={onSave} />;
-  if (c.key === 'airtable') return <AirtableMapping c={c} admin={admin} onSave={onSave} />;
+  if (c.key === 'airtable' || c.key.startsWith('airtable_')) return <AirtableMapping c={c} admin={admin} onSave={onSave} />;
+  if (c.key === 'webflow') return <WebflowMapping c={c} admin={admin} onSave={onSave} />;
+  if (c.key === 'brevo') return <BrevoMapping c={c} admin={admin} onSave={onSave} />;
+  if (c.key === 'lemlist') return <LemlistInfo c={c} />;
+  if (c.key === 'rpps') {
+    return (
+      <div className="space-y-3 text-[13px]">
+        <p>L’Annuaire Santé (RPPS, open data ANS) alimente les <strong>contacts</strong> : chaque titulaire d’officine est rattaché à son officine par le n° FINESS du site.</p>
+        <ul className="list-disc space-y-1 pl-5 text-muted">
+          <li>Nouveau titulaire sur une officine déjà connue → signal « changement de titulaire (RPPS) ».</li>
+          <li>Ancien titulaire absent de l’annuaire → gardé, mais n’est plus décisionnaire.</li>
+          <li>Importez FINESS avant : un titulaire dont le FINESS est inconnu est ignoré (compté dans l’historique).</li>
+          <li>Environ 24 000 titulaires : le premier import prend quelques minutes.</li>
+        </ul>
+      </div>
+    );
+  }
   if (c.kind === 'mcp') return <McpMapping c={c} admin={admin} onSave={onSave} />;
   return null;
 }
@@ -433,59 +456,187 @@ function AirtableMapping({ c, admin, onSave }: { c: Connector; admin: boolean; o
   const fields = ((c.discovered?.fields as Array<{ name: string; choices: string[] }>) ?? []);
   const fieldNames = fields.map((f) => f.name);
   const [cfg, setCfg] = useState({
-    finessField: String(c.config.finessField ?? 'FINESS géographique'),
+    finessField: String(c.config.finessField ?? ''),
     siretField: String(c.config.siretField ?? 'SIREN'),
-    statusField: String(c.config.statusField ?? 'Statut'),
-    activeStatuses: ((c.config.activeStatuses as string[]) ?? ['Exclue', 'À vérifier']).join(', '),
-    motifField: String(c.config.motifField ?? 'Motif principal'),
+    statusField: String(c.config.statusField ?? ''),
+    activeStatuses: ((c.config.activeStatuses as string[]) ?? []).join(', '),
+    motifField: String(c.config.motifField ?? ''),
   });
+  const [defaultListKey, setDefaultListKey] = useState<string | null>((c.config.defaultListKey as string | null) ?? 'manuel');
+  const statusChoices = fields.find((f) => f.name === cfg.statusField)?.choices ?? [];
+  const initialStatus = (c.config.statusMap as Array<{ value: string; listKey: string | null }>) ?? [];
+  const [statusMap, setStatusMap] = useState<Array<{ value: string; listKey: string | null }>>(initialStatus);
+  useEffect(() => {
+    if (statusChoices.length) setStatusMap((prev) => statusChoices.map((v) => prev.find((m) => m.value === v) ?? { value: v, listKey: null }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cfg.statusField, statusChoices.join('|')]);
   const choices = fields.find((f) => f.name === cfg.motifField)?.choices ?? [];
   const initialMotifs = (c.config.motifs as Array<{ value: string; listKey: string | null }>) ?? [];
   const [motifs, setMotifs] = useState<Array<{ value: string; listKey: string | null }>>(
     choices.length ? choices.map((v) => initialMotifs.find((m) => m.value === v) ?? { value: v, listKey: suggestListForAirtableMotif(v) }) : initialMotifs,
   );
-  const fieldInput = (k: keyof typeof cfg, label: string) => (
+  const fieldInput = (k: keyof typeof cfg, label: string, optional = false) => (
     <div>
       <Label>{label}</Label>
       {fieldNames.length ? (
         <Select key={k} disabled={!admin} className="w-full" value={cfg[k]} onChange={(e) => setCfg({ ...cfg, [k]: e.target.value })}>
-          {!fieldNames.includes(cfg[k]) && <option value={cfg[k]}>{cfg[k]} (introuvable)</option>}
+          {optional && <option value="">— Aucun —</option>}
+          {cfg[k] && !fieldNames.includes(cfg[k]) && <option value={cfg[k]}>{cfg[k]} (introuvable)</option>}
           {fieldNames.map((n) => <option key={n} value={n}>{n}</option>)}
         </Select>
       ) : (
-        <Input disabled={!admin} value={cfg[k]} onChange={(e) => setCfg({ ...cfg, [k]: e.target.value })} />
+        <Input disabled={!admin} value={cfg[k]} placeholder={optional ? 'Facultatif' : ''} onChange={(e) => setCfg({ ...cfg, [k]: e.target.value })} />
       )}
     </div>
+  );
+  const mapRows = (rows: Array<{ value: string; listKey: string | null }>, set: (r: Array<{ value: string; listKey: string | null }>) => void) => (
+    <ul className="divide-y divide-border rounded-md border border-border">
+      {rows.map((m, i) => (
+        <li key={m.value} className="flex items-center justify-between gap-2 px-3 py-1.5">
+          <span>{m.value}</span>
+          <ListSelect disabled={!admin} value={m.listKey} onChange={(v) => set(rows.map((x, j) => (j === i ? { ...x, listKey: v } : x)))} />
+        </li>
+      ))}
+    </ul>
   );
   return (
     <div className="space-y-5 text-[13px]">
       {!fieldNames.length && <p className="rounded-md bg-panel-2 px-3 py-2 text-xs text-muted">Testez la connexion pour charger la liste des champs de la table.</p>}
+      <p className="text-muted">Chaque ligne de la table est rattachée à une officine (FINESS, sinon SIRET / SIREN) puis placée dans une blacklist. Une ligne qui disparaît de la table sort de la blacklist au passage suivant.</p>
       <div className="grid gap-3 md:grid-cols-2">
-        {fieldInput('finessField', 'Champ FINESS')}
         {fieldInput('siretField', 'Champ SIRET / SIREN')}
-        {fieldInput('statusField', 'Champ statut')}
-        <div><Label>Statuts à blacklister (séparés par des virgules)</Label><Input disabled={!admin} value={cfg.activeStatuses} onChange={(e) => setCfg({ ...cfg, activeStatuses: e.target.value })} /></div>
-        {fieldInput('motifField', 'Champ motif')}
+        {fieldInput('finessField', 'Champ FINESS (facultatif)', true)}
+        {fieldInput('statusField', 'Champ statut (facultatif)', true)}
+        <div><Label>Ne garder que ces statuts (vide = toutes les lignes)</Label><Input disabled={!admin} value={cfg.activeStatuses} onChange={(e) => setCfg({ ...cfg, activeStatuses: e.target.value })} placeholder="Ex. Donatrice, Partenaire" /></div>
+        {fieldInput('motifField', 'Champ motif (facultatif)', true)}
+        <div><Label>Blacklist par défaut</Label><ListSelect disabled={!admin} value={defaultListKey} onChange={setDefaultListKey} /></div>
       </div>
-      <section>
-        <p className="mb-1 font-semibold">Motif → blacklist</p>
-        {motifs.length === 0 ? (
-          <p className="text-xs text-muted">Les motifs seront rattachés automatiquement (Client → Clients actifs, En cours → En cours commercial, Refus → Pas intéressé, Pharmacall → Portefeuille Pharmacall, sinon Manuel).</p>
-        ) : (
-          <ul className="divide-y divide-border rounded-md border border-border">
-            {motifs.map((m, i) => (
-              <li key={m.value} className="flex items-center justify-between gap-2 px-3 py-1.5">
-                <span>{m.value}</span>
-                <ListSelect disabled={!admin} value={m.listKey} onChange={(v) => setMotifs(motifs.map((x, j) => (j === i ? { ...x, listKey: v } : x)))} />
+      {statusMap.length > 0 && (
+        <section>
+          <p className="mb-1 font-semibold">Statut → blacklist <span className="font-normal text-muted">(prioritaire ; « Ignorer » = blacklist par défaut)</span></p>
+          {mapRows(statusMap, setStatusMap)}
+        </section>
+      )}
+      {cfg.motifField && (
+        <section>
+          <p className="mb-1 font-semibold">Motif → blacklist</p>
+          {motifs.length === 0 ? (
+            <p className="text-xs text-muted">Les motifs seront rattachés automatiquement (Client → Clients actifs, En cours → En cours commercial, Refus → Pas intéressé, Pharmacall → Portefeuille Pharmacall, sinon blacklist par défaut).</p>
+          ) : (
+            mapRows(motifs, setMotifs)
+          )}
+        </section>
+      )}
+      {admin && (
+        <div className="flex justify-end">
+          <Button
+            variant="primary"
+            onClick={() =>
+              onSave({ ...cfg, activeStatuses: cfg.activeStatuses.split(',').map((x) => x.trim()).filter(Boolean), statusMap: statusMap.filter((m) => m.listKey), motifs, defaultListKey })
+            }
+          >
+            Enregistrer le mapping
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+type WfForm = { elementId: string; name: string; pages: string[]; role: 'simulator' | 'contact' | 'ignore' };
+const WF_ROLES = [
+  { value: 'simulator', label: 'Simulateur terminé' },
+  { value: 'contact', label: 'Demande de contact' },
+  { value: 'ignore', label: 'Ignorer' },
+] as const;
+
+function WebflowMapping({ c, admin, onSave }: { c: Connector; admin: boolean; onSave: (cfg: Record<string, unknown>) => void }) {
+  const saved = (c.config.forms as WfForm[]) ?? [];
+  const found = (c.discovered?.forms as WfForm[]) ?? [];
+  const merged = [...found.map((f) => ({ ...f, role: saved.find((s) => s.elementId === f.elementId)?.role ?? f.role })), ...saved.filter((s) => !found.some((f) => f.elementId === s.elementId))];
+  const [forms, setForms] = useState<WfForm[]>(merged);
+  const [days, setDays] = useState(Number(c.config.inboundExclusionDays ?? 30));
+  return (
+    <div className="space-y-5 text-[13px]">
+      <p className="text-muted">
+        Chaque envoi de formulaire devient un <strong>signal</strong> rattaché à l’officine par l’email (contact ou email de l’officine). Un email inconnu part dans la <strong>revue d’identité</strong>. Le contenu des messages n’est jamais copié.
+      </p>
+      {forms.length === 0 ? (
+        <EmptyState title="Testez la connexion d’abord" icon={<CircleAlert size={20} />}>Le test liste les formulaires du site et propose un rôle pour chacun.</EmptyState>
+      ) : (
+        <ul className="divide-y divide-border rounded-md border border-border">
+          {forms.map((f, i) => (
+            <li key={f.elementId} className="flex items-center justify-between gap-3 px-3 py-2">
+              <div className="min-w-0">
+                <p className="truncate font-medium">{f.name}</p>
+                <p className="truncate text-xs text-muted">{f.pages.length ? f.pages.join(' · ') : f.elementId}</p>
+              </div>
+              <Select disabled={!admin} className="w-48 shrink-0" value={f.role} onChange={(e) => setForms(forms.map((x, j) => (j === i ? { ...x, role: e.target.value as WfForm['role'] } : x)))}>
+                {WF_ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+              </Select>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex items-end gap-3">
+        <div><Label>Exclusion lemlist d’un lead inbound (jours)</Label><Input disabled={!admin} type="number" min={1} max={365} className="w-32" value={days} onChange={(e) => setDays(Number(e.target.value))} /></div>
+        <p className="pb-2 text-xs text-muted">Un lead qui remplit le simulateur ou le formulaire reste inbound : il est traité par les commerciaux, jamais poussé dans une séquence.</p>
+      </div>
+      {admin && <div className="flex justify-end"><Button variant="primary" onClick={() => onSave({ forms, inboundExclusionDays: days })}>Enregistrer</Button></div>}
+    </div>
+  );
+}
+
+function BrevoMapping({ c, admin, onSave }: { c: Connector; admin: boolean; onSave: (cfg: Record<string, unknown>) => void }) {
+  const lists = (c.discovered?.lists as Array<{ id: number; name: string; size: number | null }>) ?? [];
+  const [selected, setSelected] = useState<number[]>((c.config.simulatorListIds as number[]) ?? []);
+  const [days, setDays] = useState(Number(c.config.inboundExclusionDays ?? 30));
+  const toggle = (id: number) => setSelected(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
+  return (
+    <div className="space-y-5 text-[13px]">
+      <ul className="list-disc space-y-1 pl-5 text-muted">
+        <li>Les membres des listes « simulateur » cochées → signal « simulateur terminé » (compté une seule fois avec Webflow le même jour).</li>
+        <li>Les contacts désinscrits ou bloqués dans Brevo → blacklist <strong>Désinscrits</strong> (permanente, jamais retirée).</li>
+        <li>Les ouvertures et clics des emails d’automation ne sont pas exposés par l’API Brevo.</li>
+      </ul>
+      {lists.length === 0 ? (
+        <EmptyState title="Testez la connexion d’abord" icon={<CircleAlert size={20} />}>Le test charge vos listes Brevo.</EmptyState>
+      ) : (
+        <section>
+          <p className="mb-1 font-semibold">Listes du simulateur</p>
+          <ul className="max-h-72 divide-y divide-border overflow-auto rounded-md border border-border">
+            {lists.map((l) => (
+              <li key={l.id} className="flex items-center justify-between gap-2 px-3 py-1.5">
+                <span>{l.name} <span className="text-xs text-muted">#{l.id}{l.size !== null ? ` · ${l.size} contacts` : ''}</span></span>
+                <Switch disabled={!admin} checked={selected.includes(l.id)} onChange={() => toggle(l.id)} label={l.name} />
               </li>
             ))}
           </ul>
-        )}
-      </section>
-      {admin && (
-        <div className="flex justify-end">
-          <Button variant="primary" onClick={() => onSave({ ...cfg, activeStatuses: cfg.activeStatuses.split(',').map((s) => s.trim()).filter(Boolean), motifs })}>Enregistrer le mapping</Button>
-        </div>
+        </section>
+      )}
+      <div><Label>Exclusion lemlist d’un lead inbound (jours)</Label><Input disabled={!admin} type="number" min={1} max={365} className="w-32" value={days} onChange={(e) => setDays(Number(e.target.value))} /></div>
+      {admin && <div className="flex justify-end"><Button variant="primary" onClick={() => onSave({ simulatorListIds: selected, inboundExclusionDays: days })}>Enregistrer</Button></div>}
+    </div>
+  );
+}
+
+function LemlistInfo({ c }: { c: Connector }) {
+  const campaigns = (c.discovered?.campaigns as Array<{ id: string; name: string; status?: string }>) ?? [];
+  return (
+    <div className="space-y-4 text-[13px]">
+      <p>lemlist est surtout une <strong>destination</strong> : les lots validés dans « Envois » y sont poussés. La synchro, elle, ne fait que lire :</p>
+      <ul className="list-disc space-y-1 pl-5 text-muted">
+        <li>Leads actifs dans une campagne → blacklist <strong>En séquence</strong> (resynchronisée à chaque passage).</li>
+        <li>Désinscriptions lemlist → blacklist <strong>Désinscrits</strong> (permanente).</li>
+        <li>Le push réel exige un lot validé par un humain <em>et</em> <code>LEMLIST_DRY_RUN=false</code> côté serveur ; sinon tout reste en simulation.</li>
+      </ul>
+      {campaigns.length > 0 && (
+        <section>
+          <p className="mb-1 font-semibold">Campagnes disponibles ({campaigns.length})</p>
+          <ul className="max-h-64 divide-y divide-border overflow-auto rounded-md border border-border">
+            {campaigns.map((x) => <li key={x.id} className="flex justify-between px-3 py-1.5"><span>{x.name}</span><span className="text-xs text-muted">{x.status ?? ''}</span></li>)}
+          </ul>
+        </section>
       )}
     </div>
   );
@@ -615,6 +766,44 @@ function AddMcpDialog({ open, onOpenChange, onCreated }: { open: boolean; onOpen
       <div className="space-y-3">
         <div><Label>Nom</Label><Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Ex. Outil interne Pharmagreen" autoFocus /></div>
         <div><Label>URL du serveur (HTTPS)</Label><Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…/mcp" /></div>
+      </div>
+    </Dialog>
+  );
+}
+
+function AddAirtableDialog({ open, onOpenChange, onCreated }: { open: boolean; onOpenChange: (o: boolean) => void; onCreated: (key: string) => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [label, setLabel] = useState('');
+  const [baseId, setBaseId] = useState('');
+  const [tableId, setTableId] = useState('');
+  const m = useMutation({
+    mutationFn: () => api<{ key: string }>('/api/connectors/airtable', { method: 'POST', body: { label, baseId: baseId.trim(), tableId: tableId.trim() } }),
+    onSuccess: (r) => {
+      toast('Table ajoutée. Elle utilise le jeton Airtable principal : testez la connexion puis réglez le mapping.');
+      qc.invalidateQueries({ queryKey: ['connectors'] });
+      onOpenChange(false);
+      setLabel('');
+      setBaseId('');
+      setTableId('');
+      onCreated(r.key);
+    },
+    onError: (e) => toast(e.message, 'error'),
+  });
+  const valid = label.trim().length >= 2 && /^app[A-Za-z0-9]{14}$/.test(baseId.trim()) && tableId.trim().length >= 3;
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Ajouter une table Airtable"
+      description="Une autre table à lire (ex. blacklist de prospection, portefeuille d’un partenaire). Lecture seule, même jeton que le connecteur Airtable principal sauf si vous en saisissez un autre."
+      footer={<><Button variant="ghost" onClick={() => onOpenChange(false)}>Annuler</Button><Button variant="primary" disabled={!valid || m.isPending} onClick={() => m.mutate()}>Ajouter</Button></>}
+    >
+      <div className="space-y-3">
+        <div><Label>Nom</Label><Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Ex. Blacklist prospection" autoFocus /></div>
+        <div><Label>ID de la base (app…)</Label><Input value={baseId} onChange={(e) => setBaseId(e.target.value)} placeholder="appXXXXXXXXXXXXXX" /></div>
+        <div><Label>ID ou nom de la table</Label><Input value={tableId} onChange={(e) => setTableId(e.target.value)} placeholder="tblXXXXXXXXXXXXXX" /></div>
+        <p className="text-xs text-muted">Les deux identifiants se lisent dans l’URL de la table : airtable.com/<strong>app…</strong>/<strong>tbl…</strong></p>
       </div>
     </Dialog>
   );

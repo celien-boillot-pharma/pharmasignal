@@ -6,7 +6,7 @@ import { activeSuppression } from './dsl-compiler.js';
 import { recomputeScores } from './scoring-service.js';
 import { refreshList } from './lists-service.js';
 import { runEnabledRules } from './rules-service.js';
-import { connectors, credentials, fieldProvenance, lists, organizations, signals, suppressionEntries, suppressionLists, syncRuns } from './schema.js';
+import { connectors, contacts, credentials, fieldProvenance, identityMatches, lists, organizations, signals, suppressionEntries, suppressionLists, syncRuns } from './schema.js';
 
 /**
  * Sync engine: runs a READ-ONLY connector and applies its output to the platform DB.
@@ -22,11 +22,20 @@ export async function connectorContext(db: Db, key: string, masterKey: string): 
   const [row] = await db.select().from(connectors).where(eq(connectors.key, key));
   if (!row) throw new Error(`Connecteur inconnu : ${key}`);
   const creds = await db.select().from(credentials).where(like(credentials.key, `${key}:%`));
-  const secrets = Object.fromEntries(creds.map((c) => [c.key.slice(key.length + 1), decryptSecret(c, masterKey)]));
+  const secrets: Record<string, string> = Object.fromEntries(creds.map((c) => [c.key.slice(key.length + 1), decryptSecret(c, masterKey)]));
+  // Extra Airtable tables reuse the main Airtable token unless they have their own.
+  if (key.startsWith('airtable_') && !secrets.token) {
+    const [main] = await db.select().from(credentials).where(eq(credentials.key, 'airtable:token'));
+    if (main) secrets.token = decryptSecret(main, masterKey);
+  }
   return { label: row.label, secrets, config: row.config ?? {} };
 }
 
 export interface ApplyStats {
+  contactsCreated: number;
+  contactsUpdated: number;
+  signalsCreated: number;
+  pendingReview: number;
   organizationsCreated: number;
   organizationsUpdated: number;
   closed: number;
@@ -38,7 +47,7 @@ export interface ApplyStats {
 }
 
 export async function applySyncOutput(db: Db, source: string, out: SyncOutput, now = new Date()): Promise<ApplyStats> {
-  const stats: ApplyStats = { organizationsCreated: 0, organizationsUpdated: 0, closed: 0, linked: 0, suppressionsAdded: 0, removed: 0, unmatched: 0, unmatchedSample: [] };
+  const stats: ApplyStats = { contactsCreated: 0, contactsUpdated: 0, signalsCreated: 0, pendingReview: 0, organizationsCreated: 0, organizationsUpdated: 0, closed: 0, linked: 0, suppressionsAdded: 0, removed: 0, unmatched: 0, unmatchedSample: [] };
 
   // 1. Organizations (referential, e.g. FINESS) — upsert by FINESS ET.
   if (out.organizations.length) {
@@ -131,8 +140,10 @@ export async function applySyncOutput(db: Db, source: string, out: SyncOutput, n
   }
 
   // 2. Resolve identifiers → organization ids (FINESS → SIRET → SIREN → HubSpot id), ADR 0002 order.
-  const finessSet = [...new Set([...out.suppressions, ...out.links].map((f) => f.finess).filter(Boolean) as string[])];
-  const siretSet = [...new Set([...out.suppressions, ...out.links].map((f) => f.siret).filter(Boolean) as string[])];
+  const idFacts: Array<{ finess?: string | null; siret?: string | null }> = [...out.suppressions, ...out.links, ...out.signals, ...out.contacts];
+  const finessSet = [...new Set(idFacts.map((f) => f.finess).filter(Boolean) as string[])];
+  const siretSet = [...new Set(idFacts.map((f) => f.siret).filter(Boolean) as string[])];
+  const emailSet = [...new Set([...out.suppressions, ...out.signals].map((f) => f.email?.toLowerCase()).filter(Boolean) as string[])];
   const hsSet = [...new Set(out.suppressions.map((f) => f.hubspotCompanyId).filter(Boolean) as string[])];
   const byFiness = new Map<string, string>();
   const bySiret = new Map<string, string>();
@@ -152,11 +163,92 @@ export async function applySyncOutput(db: Db, source: string, out: SyncOutput, n
   for (const part of chunk(hsSet, 2000)) {
     for (const r of await db.select({ id: organizations.id, h: organizations.hubspotCompanyId }).from(organizations).where(inArray(organizations.hubspotCompanyId, part))) if (r.h) byHs.set(r.h, r.id);
   }
-  const resolve = (f: { finess?: string | null; siret?: string | null; hubspotCompanyId?: string | null }): string | null =>
+  // Email → organization: exact contact email, then the pharmacy's generic email (ADR 0002, step 5).
+  const byEmail = new Map<string, string>();
+  for (const part of chunk(emailSet, 2000)) {
+    for (const r of await db.select({ id: contacts.organizationId, e: contacts.email }).from(contacts).where(and(inArray(sql`lower(${contacts.email})`, part), isNull(contacts.deletedAt)))) if (r.e) byEmail.set(r.e.toLowerCase(), r.id);
+    for (const r of await db.select({ id: organizations.id, e: organizations.emailGeneric }).from(organizations).where(and(inArray(sql`lower(${organizations.emailGeneric})`, part), isNull(organizations.deletedAt)))) if (r.e && !byEmail.has(r.e.toLowerCase())) byEmail.set(r.e.toLowerCase(), r.id);
+  }
+  const resolve = (f: { finess?: string | null; siret?: string | null; hubspotCompanyId?: string | null; email?: string | null }): string | null =>
     (f.finess && byFiness.get(f.finess)) ||
     (f.siret && (f.siret.length === 14 ? bySiret.get(f.siret) : bySiren.get(f.siret))) ||
     (f.hubspotCompanyId && byHs.get(f.hubspotCompanyId)) ||
+    (f.email && byEmail.get(f.email.toLowerCase())) ||
     null;
+
+  // 2b. Contacts (RPPS titulaires) — upsert by RPPS within the organization.
+  if (out.contacts.length) {
+    const [{ known } = { known: 0 }] = await db.select({ known: sql<number>`count(*)::int` }).from(contacts).where(isNotNull(contacts.rpps));
+    const firstContactImport = known === 0;
+    const byOrg = Map.groupBy(out.contacts.filter((c) => byFiness.has(c.finess)), (c) => byFiness.get(c.finess)!);
+    for (const orgChunk of chunk([...byOrg.keys()], 1000)) {
+      const existing = await db.select().from(contacts).where(and(inArray(contacts.organizationId, orgChunk), isNull(contacts.deletedAt)));
+      const exByOrg = Map.groupBy(existing, (c) => c.organizationId);
+      const inserts: Array<typeof contacts.$inferInsert> = [];
+      const newOwnerSignals: Array<typeof signals.$inferInsert> = [];
+      for (const orgId of orgChunk) {
+        const incoming = byOrg.get(orgId) ?? [];
+        const ex = exByOrg.get(orgId) ?? [];
+        const exRpps = new Map(ex.filter((c) => c.rpps).map((c) => [c.rpps as string, c]));
+        const hadTitulaire = ex.some((c) => c.rpps && c.role === 'titulaire');
+        const incomingRpps = new Set(incoming.map((c) => c.rpps).filter(Boolean) as string[]);
+        for (const c of incoming) {
+          const found = c.rpps ? exRpps.get(c.rpps) : undefined;
+          if (found) {
+            if (found.role !== 'titulaire' || !found.isDecisionMaker || (c.phone && found.phone !== c.phone)) {
+              await db.update(contacts).set({ role: 'titulaire', isDecisionMaker: true, phone: c.phone ?? found.phone, email: found.email ?? c.email }).where(eq(contacts.id, found.id));
+              stats.contactsUpdated += 1;
+            }
+            continue;
+          }
+          inserts.push({ organizationId: orgId, firstName: c.firstName, lastName: c.lastName, role: c.role, rpps: c.rpps, email: c.email, emailStatus: 'unknown', phone: c.phone, isDecisionMaker: c.isDecisionMaker });
+          if (!firstContactImport && hadTitulaire && c.rpps) {
+            newOwnerSignals.push({ organizationId: orgId, signalTypeKey: 'ownership_change_rpps', occurredAt: now, source, evidence: { excerpt: `Nouveau titulaire au RPPS : ${[c.firstName, c.lastName].filter(Boolean).join(' ')}` }, dedupKey: `${source}:titulaire:${orgId}:${c.rpps}` });
+          }
+        }
+        // Former titulaires (no longer in the annuaire for this pharmacy) are kept but no longer decision makers.
+        const gone = ex.filter((c) => c.rpps && c.role === 'titulaire' && !incomingRpps.has(c.rpps)).map((c) => c.id);
+        if (gone.length) await db.update(contacts).set({ role: 'autre', isDecisionMaker: false }).where(inArray(contacts.id, gone));
+        // The pharmacy's generic email/phone help email matching and outreach.
+        const withEmail = incoming.find((c) => c.email);
+        if (withEmail) await db.update(organizations).set({ emailGeneric: withEmail.email }).where(and(eq(organizations.id, orgId), isNull(organizations.emailGeneric)));
+      }
+      for (const part of chunk(inserts, 1000)) await db.insert(contacts).values(part);
+      stats.contactsCreated += inserts.length;
+      if (newOwnerSignals.length) {
+        const r = await db.insert(signals).values(newOwnerSignals).onConflictDoNothing().returning({ id: signals.id });
+        stats.signalsCreated += r.length;
+      }
+    }
+    const unmatchedContacts = out.contacts.filter((c) => !byFiness.has(c.finess)).length;
+    if (unmatchedContacts) out.notes.push(`${unmatchedContacts} titulaire(s) rattaché(s) à un FINESS absent du référentiel (importez FINESS d’abord).`);
+  }
+
+  // 2c. Signals — matched ones are created; unmatched ones wait in the identity review queue.
+  for (const f of out.signals) {
+    const orgId = resolve(f);
+    if (orgId) {
+      const r = await db
+        .insert(signals)
+        .values({ organizationId: orgId, signalTypeKey: f.typeKey, occurredAt: new Date(f.occurredAt), source, evidence: f.evidence, confidence: f.confidence ?? 1, dedupKey: f.dedupKey })
+        .onConflictDoNothing()
+        .returning({ id: signals.id });
+      stats.signalsCreated += r.length;
+      continue;
+    }
+    const [exists] = await db.select({ id: identityMatches.id }).from(identityMatches).where(and(eq(identityMatches.source, source), eq(identityMatches.externalId, f.dedupKey))).limit(1);
+    if (exists) continue;
+    await db.insert(identityMatches).values({
+      source,
+      externalId: f.dedupKey,
+      externalLabel: f.label || f.email || f.finess || f.siret || 'Inconnu',
+      externalData: { email: f.email ?? null, label: f.label ?? null, signal: JSON.stringify({ typeKey: f.typeKey, occurredAt: f.occurredAt, evidence: f.evidence, dedupKey: f.dedupKey, confidence: f.confidence ?? 1 }) },
+      candidateOrgId: null,
+      method: 'email',
+      confidence: 0,
+    });
+    stats.pendingReview += 1;
+  }
 
   // 3. Links (HubSpot company ↔ organization).
   for (const l of out.links) {
@@ -171,8 +263,19 @@ export async function applySyncOutput(db: Db, source: string, out: SyncOutput, n
   const listRows = await db.select().from(suppressionLists);
   const listByKey = new Map(listRows.map((l) => [l.key, l]));
   const desired = new Map<string, { orgId: string | null; email: string | null; reason: string; externalRef: string; listKey: string }>();
+  const owned = new Set(out.ownedLists);
+  const additive: Array<{ orgId: string | null; email: string | null; reason: string; externalRef: string; listKey: string; ttlDays: number | null }> = [];
   for (const f of out.suppressions) {
     if (!listByKey.has(f.listKey)) continue;
+    if (!owned.has(f.listKey)) {
+      const orgId = resolve(f);
+      if (!orgId && !f.email) {
+        stats.unmatched += 1;
+        continue;
+      }
+      additive.push({ orgId, email: f.email?.toLowerCase() ?? null, reason: f.reason, externalRef: f.externalRef, listKey: f.listKey, ttlDays: f.ttlDays ?? null });
+      continue;
+    }
     const orgId = resolve(f);
     const email = f.email ?? null;
     if (!orgId && !email) {
@@ -215,6 +318,29 @@ export async function applySyncOutput(db: Db, source: string, out: SyncOutput, n
     }
     stats.suppressionsAdded += toAdd.length;
   }
+
+  // 5. Additive facts (opt-outs, inbound leads): added once, never removed by a sync; expiry from ttlDays.
+  for (const part of chunk(additive, 500)) {
+    const keys = part.map((a) => a.externalRef);
+    const already = new Set(
+      (await db.select({ ref: suppressionEntries.externalRef }).from(suppressionEntries).where(and(eq(suppressionEntries.source, source), inArray(suppressionEntries.externalRef, keys), activeSuppression))).map((r) => r.ref),
+    );
+    const toInsert = part.filter((a) => !already.has(a.externalRef));
+    if (toInsert.length) {
+      await db.insert(suppressionEntries).values(
+        toInsert.map((a) => ({
+          listKey: a.listKey,
+          organizationId: a.orgId,
+          email: a.email,
+          reason: a.reason,
+          source,
+          externalRef: a.externalRef,
+          expiresAt: listByKey.get(a.listKey)?.isPermanent || !a.ttlDays ? null : new Date(now.getTime() + a.ttlDays * DAY),
+        })),
+      );
+      stats.suppressionsAdded += toInsert.length;
+    }
+  }
   return stats;
 }
 
@@ -224,8 +350,10 @@ export async function runConnectorSync(db: Db, key: string, opts: { masterKey: s
     const adapter = adapterFor(key);
     if (!adapter) throw new Error(`Aucun adaptateur pour ${key}`);
     const ctx = await connectorContext(db, key, opts.masterKey);
-    const out = await adapter.run({ ...ctx, log: opts.log });
+    const [row] = await db.select({ cursor: connectors.cursor }).from(connectors).where(eq(connectors.key, key));
+    const out = await adapter.run({ ...ctx, cursor: (row?.cursor as Record<string, unknown> | null) ?? null, log: opts.log });
     const stats = await applySyncOutput(db, key, out);
+    if (out.nextCursor !== undefined) await db.update(connectors).set({ cursor: out.nextCursor }).where(eq(connectors.key, key));
     // Downstream: internal rules, scores, every-run lists.
     await runEnabledRules(db);
     await recomputeScores(db);
@@ -236,10 +364,21 @@ export async function runConnectorSync(db: Db, key: string, opts: { masterKey: s
         finishedAt: new Date(),
         status: 'success',
         readCount: out.read,
-        createdCount: stats.organizationsCreated + stats.suppressionsAdded,
-        updatedCount: stats.organizationsUpdated + stats.linked,
+        createdCount: stats.organizationsCreated + stats.suppressionsAdded + stats.contactsCreated + stats.signalsCreated,
+        updatedCount: stats.organizationsUpdated + stats.linked + stats.contactsUpdated,
         errorCount: stats.unmatched,
-        details: { notes: out.notes, removed: stats.removed, unmatched: stats.unmatched, unmatchedSample: stats.unmatchedSample, organizationsCreated: stats.organizationsCreated, organizationsUpdated: stats.organizationsUpdated, closed: stats.closed },
+        details: {
+          notes: out.notes,
+          removed: stats.removed,
+          unmatched: stats.unmatched,
+          unmatchedSample: stats.unmatchedSample,
+          organizationsCreated: stats.organizationsCreated,
+          organizationsUpdated: stats.organizationsUpdated,
+          closed: stats.closed,
+          contactsCreated: stats.contactsCreated,
+          signalsCreated: stats.signalsCreated,
+          pendingReview: stats.pendingReview,
+        },
       })
       .where(eq(syncRuns.id, run!.id));
     await db.update(connectors).set({ lastSuccessAt: new Date(), lastError: null }).where(eq(connectors.key, key));
