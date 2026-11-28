@@ -226,7 +226,7 @@ export function OrganizationsPage({ search }: { search: OrgSearch }) {
 
       <Card>
         <div className="flex flex-wrap items-center gap-2 border-b border-border p-3">
-          <Input className="w-64" placeholder="Nom, ville, FINESS, SIRET…" value={qInput} onChange={(e) => setQInput(e.target.value)} aria-label="Rechercher" />
+          <Input className="w-full sm:w-64" placeholder="Nom, ville, FINESS, SIRET…" value={qInput} onChange={(e) => setQInput(e.target.value)} aria-label="Rechercher" />
           <Select value={search.temperature ?? ''} onChange={(e) => setSearch({ temperature: (e.target.value || undefined) as OrgSearch['temperature'] })} aria-label="Température">
             <option value="">Toutes températures</option>
             <option value="hot">🔥 Chaudes</option>
@@ -297,10 +297,32 @@ export function OrganizationsPage({ search }: { search: OrgSearch }) {
           </div>
         </div>
 
+        {!query.error && (
+          <div className="flex items-center gap-2 border-b border-border px-3 py-2 md:hidden">
+            <Select
+              className="flex-1"
+              value={`${sort}:${order}`}
+              aria-label="Trier par"
+              onChange={(e) => {
+                const [s, o] = e.target.value.split(':') as [NonNullable<OrgSearch['sort']>, 'asc' | 'desc'];
+                setSearch({ sort: s, order: o });
+              }}
+            >
+              <option value="total:desc">Score le plus haut</option>
+              <option value="intent:desc">Intent le plus haut</option>
+              <option value="fit:desc">Fit le plus haut</option>
+              <option value="signal_at:desc">Signal le plus récent</option>
+              <option value="name:asc">Nom (A → Z)</option>
+              <option value="city:asc">Ville (A → Z)</option>
+            </Select>
+          </div>
+        )}
         {query.error ? (
           <ErrorState error={query.error} />
         ) : (
-          <div ref={scrollRef} className="relative max-h-[calc(100vh-250px)] overflow-auto">
+          <>
+          <MobileOrgList rows={query.data?.rows} loading={query.isLoading} />
+          <div ref={scrollRef} className="relative hidden max-h-[calc(100vh-250px)] overflow-auto md:block">
             <div style={{ minWidth: table.getTotalSize() }}>
               <div className="sticky top-0 z-10 grid border-b border-border bg-panel-2 text-[12px] font-medium text-muted" style={{ gridTemplateColumns: gridTemplate }}>
                 {table.getHeaderGroups()[0]?.headers.map((h) => (
@@ -342,6 +364,7 @@ export function OrganizationsPage({ search }: { search: OrgSearch }) {
               )}
             </div>
           </div>
+          </>
         )}
         {query.data && <Pagination page={page} pageSize={pageSize} total={query.data.total} onPage={(p) => setSearch({ page: p })} />}
       </Card>
@@ -363,6 +386,59 @@ export function OrganizationsPage({ search }: { search: OrgSearch }) {
         <Input value={viewName} onChange={(e) => setViewName(e.target.value)} placeholder="Ex. Chaudes Rhône hors clients" autoFocus />
       </Dialog>
     </>
+  );
+}
+
+/** Phone layout: one card per pharmacy instead of a 1 500 px wide table (no horizontal scroll). */
+function MobileOrgList({ rows, loading }: { rows: OrgRow[] | undefined; loading: boolean }) {
+  if (loading) return <div className="space-y-2 p-3 md:hidden">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-20" />)}</div>;
+  if (!rows?.length)
+    return (
+      <div className="md:hidden">
+        <EmptyState title="Aucune officine" icon={<Building2 size={20} />}>Aucune officine ne correspond à ces filtres.</EmptyState>
+      </div>
+    );
+  return (
+    <ul className="divide-y divide-border md:hidden">
+      {rows.map((o) => (
+        <li key={o.id} className={cn(o.status === 'closed' && 'opacity-50')}>
+          <Link to="/officines/$id" params={{ id: o.id }} className="block space-y-1.5 px-3 py-3 active:bg-panel-2">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="truncate font-medium">{o.name}</p>
+                <p className="truncate text-[12px] text-muted">
+                  {o.city} ({o.department}){o.groupement ? ` · ${o.groupement}` : ''}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <span className="tabular font-semibold">{o.total ?? '—'}</span>
+                <TemperatureBadge value={o.temperature} />
+              </div>
+            </div>
+            {o.topSignalLabel && (
+              <p className="flex min-w-0 items-center gap-1.5 text-[12px]">
+                {o.hardTriggerCount > 0 && <Zap size={12} className="shrink-0 text-hot" aria-label="Déclencheur prioritaire actif" />}
+                <span className="truncate">{o.topSignalLabel}</span>
+                <span className="shrink-0 text-muted">{fmtAgo(o.topSignalAt)}</span>
+              </p>
+            )}
+            <div className="flex flex-wrap items-center gap-1 text-[12px] text-muted">
+              {o.titulaire ? (
+                <>
+                  <span className="truncate">{o.titulaire.name}</span>
+                  <Badge tone={EMAIL_STATUS[o.titulaire.emailStatus]?.tone}>{EMAIL_STATUS[o.titulaire.emailStatus]?.label}</Badge>
+                </>
+              ) : (
+                <span>Titulaire non identifié</span>
+              )}
+              {o.suppressions.map((s) => (
+                <Badge key={s} tone="danger">{SUPPRESSION_SHORT[s] ?? s}</Badge>
+              ))}
+            </div>
+          </Link>
+        </li>
+      ))}
+    </ul>
   );
 }
 

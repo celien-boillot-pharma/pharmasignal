@@ -1,12 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { ArrowLeft, Ban, ExternalLink, Linkedin, Mail, MapPin, Phone, Zap } from 'lucide-react';
+import { ArrowLeft, Ban, Copy, ExternalLink, Linkedin, Mail, MapPin, Phone, Wand2, Zap } from 'lucide-react';
 import { useState } from 'react';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from 'recharts';
 import { formatContribution, TEMPERATURE_LABELS } from '@pg/shared';
-import { Badge, Button, Card, EMAIL_STATUS, EmptyState, ErrorState, Skeleton, TemperatureBadge, Tooltip } from '@/components/ui';
+import { Badge, Button, Card, EMAIL_STATUS, EmptyState, ErrorState, Skeleton, TemperatureBadge, Tooltip, useToast } from '@/components/ui';
 import { useAuth } from '@/features/auth';
-import { EnrichmentCard } from '@/features/enrichment';
+import { EnrichmentCard, useEnrichOrg } from '@/features/enrichment';
 import { BulkBlacklistDialog } from '@/features/organizations';
 import { api } from '@/lib/api';
 import type { Contribution, OrgDetail, Temperature } from '@/lib/types';
@@ -65,6 +65,62 @@ const Field = ({ label, children }: { label: string; children: React.ReactNode }
   </div>
 );
 
+const EMAIL_RANK: Record<string, number> = { valid: 0, risky: 1, unknown: 2, invalid: 3 };
+
+/** The contact a growth would reach first: decision maker, best email, then anyone with a phone. */
+function targetContact(contacts: OrgDetail['contacts']) {
+  return [...contacts].sort(
+    (a, b) => Number(b.isDecisionMaker) - Number(a.isDecisionMaker) || (EMAIL_RANK[a.emailStatus] ?? 9) - (EMAIL_RANK[b.emailStatus] ?? 9) || Number(!!b.phone) - Number(!!a.phone),
+  )[0];
+}
+
+function QuickActions({ orgId, orgPhone, contacts, editor, onBlacklist }: { orgId: string; orgPhone: string | null; contacts: OrgDetail['contacts']; editor: boolean; onBlacklist: () => void }) {
+  const toast = useToast();
+  const enrich = useEnrichOrg();
+  const c = targetContact(contacts);
+  const phone = c?.phone ?? orgPhone;
+  const email = c?.email && c.emailStatus !== 'invalid' ? c.email : null;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(email!);
+      toast(`Email de ${c!.firstName} ${c!.lastName} copié.`);
+    } catch {
+      toast('Copie impossible dans ce navigateur.', 'error');
+    }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-1.5" role="toolbar" aria-label="Actions rapides">
+      {phone && (
+        <Tooltip content={c?.phone ? `Appeler ${c.firstName} ${c.lastName}` : 'Appeler l’officine'}>
+          <a href={`tel:${phone.replace(/\s/g, '')}`} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 text-[13px] hover:bg-panel-2">
+            <Phone size={13} /> Appeler
+          </a>
+        </Tooltip>
+      )}
+      {email && (
+        <Button size="sm" onClick={copy}>
+          <Copy size={13} /> Copier l’email
+        </Button>
+      )}
+      {c?.linkedinUrl && (
+        <a href={c.linkedinUrl} target="_blank" rel="noreferrer noopener" className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 text-[13px] hover:bg-panel-2">
+          <Linkedin size={13} /> LinkedIn
+        </a>
+      )}
+      {editor && (
+        <>
+          <Button size="sm" disabled={enrich.isPending} onClick={() => enrich.mutate({ orgId })}>
+            <Wand2 size={13} /> Enrichir
+          </Button>
+          <Button size="sm" onClick={onBlacklist}>
+            <Ban size={13} /> Blacklister
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function OrganizationDetailPage({ id }: { id: string }) {
   const { can } = useAuth();
   const [blOpen, setBlOpen] = useState(false);
@@ -101,11 +157,7 @@ export function OrganizationDetailPage({ id }: { id: string }) {
             )}
           </p>
         </div>
-        {can('admin', 'growth') && (
-          <Button onClick={() => setBlOpen(true)}>
-            <Ban size={14} /> Blacklister
-          </Button>
-        )}
+        <QuickActions orgId={o.id} orgPhone={o.phone} contacts={contacts} editor={can('admin', 'growth')} onBlacklist={() => setBlOpen(true)} />
       </div>
 
       {activeSupp.length > 0 && (
@@ -121,7 +173,7 @@ export function OrganizationDetailPage({ id }: { id: string }) {
             <Card title="Score et explication" action={<span className="text-xs text-muted">config v{s.configVersion} · {fmtDateTime(s.computedAt)}</span>}>
               <div className="flex flex-wrap items-center gap-6 border-b border-border px-4 py-4">
                 <ScoreGauge total={s.total} temperature={s.temperature} />
-                <div className="grid flex-1 grid-cols-2 gap-4">
+                <div className="grid min-w-0 flex-1 grid-cols-2 gap-4">
                   <div>
                     <p className="text-xs text-muted">Fit — bonne officine ?</p>
                     <p className="tabular text-2xl font-semibold">{s.fit}</p>
@@ -137,7 +189,7 @@ export function OrganizationDetailPage({ id }: { id: string }) {
                     <div className="col-span-2 flex flex-wrap gap-2">
                       {s.hardTriggers.map((h) => (
                         <Tooltip key={h.typeKey} content={h.applied ? 'Ce signal rend l’officine chaude, quel que soit le score.' : 'Fit insuffisant : déclencheur non appliqué.'}>
-                          <Badge tone={h.applied ? 'hot' : 'neutral'}>
+                          <Badge tone={h.applied ? 'hot' : 'neutral'} className="h-auto whitespace-normal py-0.5">
                             <Zap size={11} /> {h.label} · jusqu’au {fmtDate(h.expiresAt)}
                           </Badge>
                         </Tooltip>
