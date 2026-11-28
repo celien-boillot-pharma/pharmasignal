@@ -372,6 +372,7 @@ const EDITABLE_FIELDS: Array<{ key: keyof LemlistVariables; label: string; multi
   { key: 'accroche', label: 'Accroche (2-3 phrases)', multiline: true, max: 450 },
   { key: 'signalPrincipal', label: 'Signal principal' },
   { key: 'signalEvidence', label: 'Preuve du signal', multiline: true },
+  { key: 'phraseReseau', label: 'Phrase réseau local ({{phraseReseau}})', multiline: true },
 ];
 
 function ItemSheet({ item, editable, onClose, onSave }: { item: Item | null; editable: boolean; onClose: () => void; onSave: (v: Partial<LemlistVariables>, excluded: boolean) => void }) {

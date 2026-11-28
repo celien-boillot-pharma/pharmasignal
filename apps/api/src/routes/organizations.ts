@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, ilike, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, ilike, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { activeSuppression, contacts, getActiveConfig, organizations, scoreHistory, scores, signals, suppressionEntries } from '@pg/db';
@@ -13,6 +13,7 @@ const SORTS = {
   city: organizations.city,
   department: organizations.department,
   signal_at: scores.topSignalAt,
+  nearby_partners: organizations.nearbyPartnersCount,
 } as const;
 
 
@@ -25,6 +26,8 @@ export const organizationRoutes: FastifyPluginAsyncZod = async (app) => {
     signal: z.string().regex(/^[a-z0-9_]+$/).optional(),
     customer: z.enum(['prospect', 'client', 'ex_client']).optional(),
     hardTrigger: z.coerce.boolean().optional(),
+    /** At least N Pharmagreen clients nearby. */
+    nearby: z.coerce.number().int().min(1).max(50).optional(),
     data: z.enum(['all', 'real', 'demo']).default('all'),
     sort: z.enum(Object.keys(SORTS) as [keyof typeof SORTS, ...Array<keyof typeof SORTS>]).default('total'),
     order: z.enum(['asc', 'desc']).default('desc'),
@@ -51,6 +54,7 @@ export const organizationRoutes: FastifyPluginAsyncZod = async (app) => {
     if (qs.data === 'real') where.push(eq(organizations.isDemo, false));
     if (qs.data === 'demo') where.push(eq(organizations.isDemo, true));
     if (qs.hardTrigger) where.push(sql`jsonb_array_length(coalesce(${scores.hardTriggers}, '[]'::jsonb)) > 0`);
+    if (qs.nearby) where.push(gte(organizations.nearbyPartnersCount, qs.nearby));
     if (qs.suppression === 'none') where.push(sql`${suppressedKeys} is null`);
     if (qs.suppression === 'only') where.push(sql`${suppressedKeys} is not null`);
 
@@ -73,6 +77,8 @@ export const organizationRoutes: FastifyPluginAsyncZod = async (app) => {
           siret: organizations.siret,
           lastRevenue: organizations.lastRevenue,
           fiscalYearEnd: organizations.fiscalYearEnd,
+          nearbyPartners: organizations.nearbyPartnersCount,
+          nearestPartnerKm: organizations.nearestPartnerKm,
           fit: scores.fit,
           intent: scores.intent,
           total: scores.total,
@@ -148,7 +154,23 @@ export const organizationRoutes: FastifyPluginAsyncZod = async (app) => {
         app.db.select().from(scoreHistory).where(and(eq(scoreHistory.organizationId, id), gte(scoreHistory.day, since))).orderBy(asc(scoreHistory.day)),
       ]);
       const now = Date.now();
+      // Partners nearby (internal view: names are fine here, never in an email). Ordered by distance.
+      const partnerIds = org.nearbyPartnerIds ?? [];
+      const partners = partnerIds.length && org.lat !== null && org.lng !== null
+        ? (await app.db
+            .select({
+              id: organizations.id,
+              name: organizations.name,
+              city: organizations.city,
+              km: sql<number>`round((2 * 6371 * asin(sqrt(power(sin(radians(${organizations.lat} - ${org.lat}) / 2), 2) + cos(radians(${org.lat})) * cos(radians(${organizations.lat})) * power(sin(radians(${organizations.lng} - ${org.lng}) / 2), 2))))::numeric, 1)::float8`,
+            })
+            .from(organizations)
+            .where(inArray(organizations.id, partnerIds)))
+            .sort((a, b) => a.km - b.km)
+            .slice(0, 20)
+        : [];
       return {
+        nearbyPartners: { radiusKm: config.fit.nearbyPartners.radiusKm, count: org.nearbyPartnersCount, departmentCount: org.departmentPartnersCount, items: partners },
         organization: org,
         contacts: orgContacts,
         score: score ?? null,

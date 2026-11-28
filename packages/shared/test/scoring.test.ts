@@ -267,3 +267,43 @@ describe('personalization — fiscal window evidence', () => {
     expect(validateVariables(v, v.signalEvidence)).toEqual([]);
   });
 });
+
+import { networkSentence } from '../src/personalization.js';
+
+describe('local network (ADR 0012)', () => {
+  const base = org({ id: 'n', lastRevenue: 2_500_000, pharmacistCount: 3, department: '69' });
+  it('adds a light bonus outside the normalization, so other pharmacies are not diluted', () => {
+    const none = computeFit(base, CFG.fit);
+    const one = computeFit({ ...base, nearbyPartners: 1 }, CFG.fit);
+    const three = computeFit({ ...base, nearbyPartners: 5 }, CFG.fit);
+    expect(one.fit - none.fit).toBe(4);
+    expect(three.fit - none.fit).toBe(6);
+    expect(one.contributions.find((c) => c.key === 'nearby_partners')?.label).toBe('1 partenaire Pharmagreen à moins de 30 km');
+  });
+  it('never exceeds 100', () => {
+    const full = org({ id: 'f', lastRevenue: 3e6, pharmacistCount: 4, groupement: 'Giphar', department: '69', dataQualityScore: 90, targetContact: { emailStatus: 'valid', hasLinkedin: true, hasDirectPhone: true }, nearbyPartners: 9 });
+    expect(computeFit(full, CFG.fit).fit).toBe(100);
+  });
+  it('parses an older config without the nearbyPartners block (defaults)', () => {
+    const { nearbyPartners: _n, ...oldFit } = DEFAULT_SCORING_CONFIG.fit;
+    expect(scoringConfigSchema.parse({ ...DEFAULT_SCORING_CONFIG, fit: oldFit }).fit.nearbyPartners).toEqual({ radiusKm: 30, one: 4, three: 6 });
+  });
+  it('writes a sentence with counts and cities only, and lemlist variables that pass validation', () => {
+    const o = { name: 'Pharmacie X', city: 'Lyon', department: '69', groupement: null, fiscalYearEnd: null };
+    expect(networkSentence({ ...o, nearbyPartnersCount: 1, nearestPartnerCity: 'Villeurbanne', nearestPartnerKm: 4.2 })).toBe('Une pharmacie à Villeurbanne, à 4 km de chez vous, travaille déjà avec Pharmagreen.');
+    expect(networkSentence({ ...o, nearbyPartnersCount: 7, nearestPartnerCity: 'Bron', nearestPartnerKm: 3 })).toBe('7 pharmacies autour de chez vous travaillent déjà avec Pharmagreen, dont une à Bron.');
+    expect(networkSentence({ ...o, nearbyPartnersCount: 0, departmentPartnersCount: 12 })).toBe('12 pharmacies de votre département travaillent déjà avec Pharmagreen.');
+    expect(networkSentence({ ...o, nearbyPartnersCount: 0, departmentPartnersCount: 0 })).toBe('');
+    const v = buildVariables({
+      contact: { firstName: 'A', lastName: 'B', email: 'a@x.test', emailStatus: 'valid', phone: null, linkedinUrl: null },
+      organization: { ...o, nearbyPartnersCount: 7, nearestPartnerCity: 'Bron', nearestPartnerKm: 3, departmentPartnersCount: 12 },
+      score: { total: 50, temperature: 'warm' },
+      topSignal: { key: 'nearby_partner_added', label: 'Nouveau partenaire', occurredAt: null, excerpt: 'Une pharmacie partenaire de Pharmagreen à Bron (3 km)' },
+    });
+    expect(v.partenairesProches).toBe('7');
+    expect(v.distancePartenaire).toBe('3');
+    expect(v.icebreaker).toContain('Bron');
+    // An accroche quoting the network numbers is not flagged as invented.
+    expect(validateVariables({ ...v, accroche: `${v.phraseReseau} ${v.accroche}` }, v.signalEvidence)).toEqual([]);
+  });
+});

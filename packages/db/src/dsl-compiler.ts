@@ -40,6 +40,9 @@ const COLUMNS: Record<string, AnyPgColumn | SQL> = {
   revenue: organizations.lastRevenue,
   pharmacist_count: organizations.pharmacistCount,
   data_quality: organizations.dataQualityScore,
+  nearby_partners: sql`coalesce(${organizations.nearbyPartnersCount}, 0)`,
+  nearest_partner_km: organizations.nearestPartnerKm,
+  department_partners: sql`coalesce(${organizations.departmentPartnersCount}, 0)`,
   fiscal_days: sql`days_until_mmdd(${organizations.fiscalYearEnd})`,
 };
 

@@ -120,6 +120,14 @@ export const organizations = pgTable(
     customerStatus: text('customer_status', { enum: ['prospect', 'client', 'ex_client'] }).notNull().default('prospect'),
     dataQualityScore: integer('data_quality_score'),
     mergedIntoId: uuid('merged_into_id'),
+    /** Pharmagreen clients within the configured radius (ADR 0012). Recomputed after every sync cycle. */
+    nearbyPartnersCount: integer('nearby_partners_count'),
+    nearbyPartnerIds: uuid('nearby_partner_ids').array(),
+    nearestPartnerKm: doublePrecision('nearest_partner_km'),
+    nearestPartnerCity: text('nearest_partner_city'),
+    /** Clients in the same department (fallback when coordinates are missing). */
+    departmentPartnersCount: integer('department_partners_count'),
+    nearbyComputedAt: timestamp('nearby_computed_at', { withTimezone: true }),
     /** Fictitious demo row (seed). Real rows come from connectors (FINESS, HubSpot…). */
     isDemo: boolean('is_demo').notNull().default(false),
     ...timestamps,

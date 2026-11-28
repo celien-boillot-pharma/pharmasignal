@@ -47,6 +47,10 @@ export const fitConfigSchema = z.object({
   dataQuality: z.object({ threshold: z.number().min(0).max(100), points: z.number() }),
   partnerGroupements: z.array(z.string()),
   coveredDepartments: z.array(z.string()),
+  /** Bonus for Pharmagreen clients nearby (ADR 0012). Outside the normalization: it can only add a few points. */
+  nearbyPartners: z
+    .object({ radiusKm: z.number().min(1).max(200), one: z.number(), three: z.number() })
+    .default({ radiusKm: 30, one: 4, three: 6 }),
 });
 
 export const temperatureConfigSchema = z.object({
@@ -87,6 +91,8 @@ export interface OrganizationInput {
   fiscalYearEnd: string | null;
   /** 0..100 */
   dataQualityScore: number | null;
+  /** Pharmagreen clients within fit.nearbyPartners.radiusKm (null = not computed / no coordinates). */
+  nearbyPartners?: number | null;
   targetContact: {
     emailStatus: EmailStatus;
     hasLinkedin: boolean;

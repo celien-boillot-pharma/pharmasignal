@@ -57,6 +57,7 @@ export async function loadScoringInputs(db: Db, orgIds?: string[]): Promise<Scor
         department: o.department,
         fiscalYearEnd: o.fiscalYearEnd,
         dataQualityScore: o.dataQualityScore,
+        nearbyPartners: o.nearbyPartnersCount,
         targetContact: target
           ? { emailStatus: target.emailStatus, hasLinkedin: !!target.linkedinUrl, hasDirectPhone: !!target.phone }
           : null,

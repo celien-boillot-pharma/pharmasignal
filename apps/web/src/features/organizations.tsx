@@ -3,7 +3,7 @@ import { Link, useNavigate } from '@tanstack/react-router';
 import { flexRender, getCoreRowModel, useReactTable, type ColumnDef, type RowSelectionState, type VisibilityState } from '@tanstack/react-table';
 import { Menu, MenuCheckbox, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '@/components/primitives';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { ArrowDown, ArrowUp, Ban, Bookmark, Building2, Columns3, Download, Trash2, Zap } from 'lucide-react';
+import { ArrowDown, ArrowUp, Ban, Bookmark, Building2, Columns3, Download, Handshake, Trash2, Zap } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { z } from 'zod';
 import { Badge, Button, Card, Dialog, EMAIL_STATUS, EmptyState, ErrorState, Input, Label, Meter, PageHeader, Pagination, Select, Skeleton, TemperatureBadge, Tooltip, useToast } from '@/components/ui';
@@ -20,7 +20,8 @@ export const orgSearchSchema = z.object({
   customer: z.enum(['prospect', 'client', 'ex_client']).optional().catch(undefined),
   data: z.enum(['real', 'demo']).optional().catch(undefined),
   hardTrigger: z.boolean().optional().catch(undefined),
-  sort: z.enum(['total', 'fit', 'intent', 'name', 'city', 'department', 'signal_at']).optional().catch(undefined),
+  nearby: z.number().int().min(1).max(50).optional().catch(undefined),
+  sort: z.enum(['total', 'fit', 'intent', 'name', 'city', 'department', 'signal_at', 'nearby_partners']).optional().catch(undefined),
   order: z.enum(['asc', 'desc']).optional().catch(undefined),
   page: z.number().int().min(1).optional().catch(undefined),
 });
@@ -80,7 +81,7 @@ export function OrganizationsPage({ search }: { search: OrgSearch }) {
     queryKey: ['organizations', { ...search, page, sort, order }],
     queryFn: () =>
       api<Page<OrgRow>>('/api/organizations', {
-        query: { q: search.q, temperature: search.temperature, department: search.department, suppression: search.suppression, customer: search.customer, data: search.data, hardTrigger: search.hardTrigger, sort, order, page, pageSize },
+        query: { q: search.q, temperature: search.temperature, department: search.department, suppression: search.suppression, customer: search.customer, data: search.data, hardTrigger: search.hardTrigger, nearby: search.nearby, sort, order, page, pageSize },
       }),
     placeholderData: keepPreviousData,
   });
@@ -157,6 +158,21 @@ export function OrganizationsPage({ search }: { search: OrgSearch }) {
             {o.city} <span className="text-muted">({o.department})</span>
           </span>
         ),
+      },
+      {
+        id: 'partners',
+        size: 120,
+        header: () => <SortHead k="nearby_partners">Partenaires proches</SortHead>,
+        cell: ({ row: { original: o } }) =>
+          o.nearbyPartners ? (
+            <span className="inline-flex items-center gap-1.5">
+              <Handshake size={13} className="text-brand" />
+              <span className="tabular font-medium">{o.nearbyPartners}</span>
+              {o.nearestPartnerKm !== null && <span className="text-[11px] text-muted">· {Math.max(1, Math.round(o.nearestPartnerKm))} km</span>}
+            </span>
+          ) : (
+            <span className="text-muted">—</span>
+          ),
       },
       {
         id: 'titulaire',
@@ -257,7 +273,14 @@ export function OrganizationsPage({ search }: { search: OrgSearch }) {
           >
             <Zap size={13} /> Déclencheur actif
           </button>
-          {(search.q || search.temperature || search.department || search.suppression || search.customer || search.data || search.hardTrigger) && (
+          <button
+            onClick={() => setSearch({ nearby: search.nearby ? undefined : 1 })}
+            aria-pressed={!!search.nearby}
+            className={cn('flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[13px]', search.nearby ? 'border-brand bg-brand-soft text-brand' : 'border-border text-muted hover:text-text')}
+          >
+            <Handshake size={13} /> Partenaire à proximité
+          </button>
+          {(search.q || search.temperature || search.department || search.suppression || search.customer || search.data || search.hardTrigger || search.nearby) && (
             <Button variant="ghost" size="sm" onClick={() => { setQInput(''); navigate({ to: '/officines', search: {} }); }}>
               Réinitialiser
             </Button>
@@ -314,6 +337,7 @@ export function OrganizationsPage({ search }: { search: OrgSearch }) {
               <option value="signal_at:desc">Signal le plus récent</option>
               <option value="name:asc">Nom (A → Z)</option>
               <option value="city:asc">Ville (A → Z)</option>
+              <option value="nearby_partners:desc">Partenaires proches</option>
             </Select>
           </div>
         )}
@@ -434,6 +458,11 @@ function MobileOrgList({ rows, loading }: { rows: OrgRow[] | undefined; loading:
               {o.suppressions.map((s) => (
                 <Badge key={s} tone="danger">{SUPPRESSION_SHORT[s] ?? s}</Badge>
               ))}
+              {!!o.nearbyPartners && (
+                <Badge tone="brand">
+                  <Handshake size={11} /> {o.nearbyPartners} partenaire{o.nearbyPartners > 1 ? 's' : ''} proche{o.nearbyPartners > 1 ? 's' : ''}
+                </Badge>
+              )}
             </div>
           </Link>
         </li>
@@ -452,6 +481,7 @@ const COLUMN_LABELS: Record<string, string> = {
   intent: 'Intent',
   signal: 'Signal principal',
   city: 'Ville',
+  partners: 'Partenaires proches',
   titulaire: 'Titulaire',
   suppressions: 'Blacklists',
 };

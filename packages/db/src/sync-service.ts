@@ -9,6 +9,7 @@ import { runEnabledRules } from './rules-service.js';
 import { connectors, contacts, credentials, fieldProvenance, identityMatches, lists, meetings, organizations, signals, suppressionEntries, suppressionLists, syncRuns } from './schema.js';
 import { closeSimulatorSequences, rebuildMeetingFreeze } from './inbound-service.js';
 import { runEnabledScenarios } from './scenario-service.js';
+import { refreshPartnerProximity } from './proximity-service.js';
 
 /**
  * Sync engine: runs a READ-ONLY connector and applies its output to the platform DB.
@@ -427,6 +428,8 @@ export async function runConnectorSync(db: Db, key: string, opts: { masterKey: s
     const changed = stats.meetingsUpserted + stats.signalsCreated + stats.suppressionsAdded + stats.removed + stats.organizationsCreated + stats.organizationsUpdated + stats.contactsCreated > 0;
     if (changed || key !== 'calendly') {
       await runEnabledRules(db);
+      const prox = await refreshPartnerProximity(db);
+      if (prox.signalsCreated) out.notes.push(`Partenaires proches : ${prox.signalsCreated} nouveau(x) signal(aux).`);
       await recomputeScores(db);
       for (const l of await db.select({ id: lists.id }).from(lists).where(and(isNull(lists.deletedAt), eq(lists.refresh, 'every_run')))) await refreshList(db, l.id);
       // Scenarios last (fresh scores and lists). They never push: at most a batch « à valider » (ADR 0009).

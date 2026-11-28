@@ -38,6 +38,8 @@ export interface OrgRow {
   topSignalAt: string | null;
   suppressions: string[];
   titulaire: { name: string; emailStatus: string } | null;
+  nearbyPartners: number | null;
+  nearestPartnerKm: number | null;
 }
 
 export interface Contact {
@@ -116,6 +118,12 @@ export interface OrgDetail {
     pharmacistCount: number | null;
     dataQualityScore: number | null;
     hubspotCompanyId: string | null;
+  };
+  nearbyPartners: {
+    radiusKm: number;
+    count: number | null;
+    departmentCount: number | null;
+    items: Array<{ id: string; name: string; city: string | null; km: number }>;
   };
   contacts: Contact[];
   score: {

@@ -1,7 +1,8 @@
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { CONNECTOR_CATALOG, DEFAULT_SCORING_CONFIG, scoringConfigSchema } from '@pg/shared';
 import type { Db } from './index.js';
-import { auditLog, connectors, credentials, scores, scoringConfigs, suppressionLists } from './schema.js';
+import { auditLog, connectors, credentials, organizations, scores, scoringConfigs, suppressionLists } from './schema.js';
+import { refreshPartnerProximity } from './proximity-service.js';
 import { recomputeScores } from './scoring-service.js';
 
 // Default read-only configs. IDs are not secrets; tokens are entered in the UI (encrypted).
@@ -99,9 +100,19 @@ export async function ensureReferenceData(db: Db): Promise<{ lists: string[]; si
   const [active] = await db.select().from(scoringConfigs).where(eq(scoringConfigs.active, true)).limit(1);
   if (!active) return { lists, signalTypes: [] };
   const cfg = scoringConfigSchema.parse(active.config);
+  // First run after the upgrade: compute partners nearby (no signal on a first computation, see proximity-service).
+  const [uncomputed] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(organizations)
+    .where(sql`${organizations.deletedAt} is null and ${organizations.nearbyComputedAt} is null`);
+  const proximityDone = !!uncomputed?.n && (await refreshPartnerProximity(db), true);
   const known = new Set(cfg.signalTypes.map((t) => t.key));
   const missing = DEFAULT_SCORING_CONFIG.signalTypes.filter((t) => !known.has(t.key));
   if (!missing.length) {
+    if (proximityDone) {
+      await recomputeScores(db);
+      return { lists, signalTypes: [] };
+    }
     // Scores computed with an older configuration (e.g. after an automatic version bump) are recomputed once.
     const [stale] = await db.select({ n: sql<number>`count(*)::int` }).from(scores).where(sql`${scores.configVersion} <> ${active.version}`);
     if (stale?.n) await recomputeScores(db);

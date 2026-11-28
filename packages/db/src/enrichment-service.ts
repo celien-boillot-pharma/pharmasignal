@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { and, desc, eq, gte, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { anthropicClient, researchPharmacy, writeHook, type EnrichTarget, type LlmUsage } from '@pg/connectors';
-import { anthropicConfigSchema, type AnthropicConfig, type EnrichmentFact } from '@pg/shared';
+import { anthropicConfigSchema, networkSentence, type AnthropicConfig, type EnrichmentFact } from '@pg/shared';
 import type { Db } from './index.js';
 import { targetContacts } from './lists-service.js';
 import { getActiveConfig } from './scoring-service.js';
@@ -86,6 +86,7 @@ async function loadTarget(db: Db, organizationId: string): Promise<{ target: Enr
       website: o.o.website,
       titulaire: c ? { firstName: c.firstName, lastName: c.lastName } : null,
       signal,
+      network: networkSentence(o.o) || null,
     },
   };
 }

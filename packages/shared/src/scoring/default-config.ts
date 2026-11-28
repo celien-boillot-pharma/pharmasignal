@@ -20,6 +20,7 @@ export const DEFAULT_SCORING_CONFIG: ScoringConfig = scoringConfigSchema.parse({
     dataQuality: { threshold: 80, points: 10 },
     partnerGroupements: [],
     coveredDepartments: [],
+    nearbyPartners: { radiusKm: 30, one: 4, three: 6 },
   },
   bucketCaps: { web_email: 40 },
   temperature: { hotIntentMin: 50, hotFitMin: 40, warmIntentMin: 20, warmFitMin: 30 },
@@ -50,6 +51,8 @@ export const DEFAULT_SCORING_CONFIG: ScoringConfig = scoringConfigSchema.parse({
     { key: 'revenue_growth', label: 'Hausse du CA > 10 %', category: 'intent', points: 8, halfLifeDays: 365, maxOccurrences: 1 },
     { key: 'works_extension', label: 'Travaux / agrandissement', category: 'intent', points: 10, halfLifeDays: 60, maxOccurrences: 1 },
     { key: 'peer_recommendation', label: 'Recommandé par un confrère client', category: 'intent', points: 50, halfLifeDays: 30, isHardTrigger: true, hardTriggerTtlDays: 21 },
+    // Local network (ADR 0012): light on purpose — a good talking point more than a buying signal.
+    { key: 'nearby_partner_added', label: 'Nouveau partenaire Pharmagreen à proximité', category: 'intent', points: 10, halfLifeDays: 30, maxOccurrences: 2, description: 'Une pharmacie cliente est apparue dans le rayon des partenaires proches (30 km par défaut).' },
     // Inbound follow-up & meetings (ADR 0008). Points are proposals, editable in Scoring.
     { key: 'simulator_sequence_ended', label: 'Relance simulateur terminée sans RDV', category: 'intent', points: 0, halfLifeDays: 30, maxOccurrences: 1, description: 'Fin des 3 emails Brevo : le lead peut être rappelé. Informatif (le simulateur compte déjà).' },
     { key: 'meeting_booked', label: 'RDV pris (Calendly)', category: 'intent', points: 0, halfLifeDays: 30, maxOccurrences: 1, description: 'Informatif : l’officine est gelée par la blacklist « RDV planifié ».' },

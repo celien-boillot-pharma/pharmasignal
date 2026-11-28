@@ -24,3 +24,4 @@ export * from './scenario-service.js';
 export * from './enrichment-service.js';
 export * from './auto-service.js';
 export * from './test-artifacts.js';
+export * from './proximity-service.js';

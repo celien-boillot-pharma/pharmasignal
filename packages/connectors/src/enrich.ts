@@ -23,6 +23,8 @@ export interface EnrichTarget {
   website: string | null;
   titulaire: { firstName: string | null; lastName: string | null } | null;
   signal: { label: string; excerpt: string | null } | null;
+  /** Verified sentence about Pharmagreen clients nearby (ADR 0012), or null. Never contains a client's name. */
+  network?: string | null;
 }
 export interface LlmUsage {
   model: string;
@@ -158,6 +160,7 @@ Pharmagreen aide les pharmacies à transformer les produits qu'elles ne peuvent 
 - icebreaker : UNE phrase (max 180 caractères) qui s'appuie sur le fait le plus marquant fourni.
 - accroche : 2 à 3 phrases (max 450 caractères) qui relient ce fait à la valeur de Pharmagreen.
 - Vouvoiement professionnel, ton sobre de pharmacien à pharmacien, pas de flatterie excessive.
+- reseau_local, s'il est fourni, est un fait vérifié sur les pharmacies clientes proches : tu peux t'en servir comme preuve sociale, sans jamais nommer de pharmacie cliente ni changer les chiffres.
 - Utilise UNIQUEMENT les faits fournis. N'invente aucun fait, aucun chiffre, aucune date.
 - Mots et promesses interdits : ${FORBIDDEN_WORDS.join(', ')}.
 - Pas de formule d'appel ni de signature, pas de variables entre accolades.
@@ -176,6 +179,7 @@ export async function writeHook(
     signal: input.target.signal?.label ?? null,
     preuve_signal: input.target.signal?.excerpt ?? null,
     faits: input.facts.map((f) => f.text),
+    reseau_local: input.target.network ?? null,
   };
   const m = await client.messages.parse({
     model: cfg.writingModel,

@@ -101,4 +101,11 @@ export const PLAYBOOKS: readonly Playbook[] = [
     angle: 'Confiseries, chewing-gums, alimentation animale : que faire des stocks ?',
     definition: def(all({ kind: 'rule', id: id(), field: 'temperature', operator: 'in', value: ['hot', 'warm'] }, { kind: 'rule', id: id(), field: 'has_valid_email', operator: 'is_true' })),
   },
+  {
+    key: 'local_network',
+    name: 'Entourées de partenaires',
+    description: 'Au moins 2 clients Pharmagreen à proximité, ou un nouveau partenaire apparu dans le rayon depuis 60 j.',
+    angle: 'Preuve sociale locale : « des pharmacies de votre secteur le font déjà » (variable {{phraseReseau}}).',
+    definition: def(any({ kind: 'rule', id: id(), field: 'nearby_partners', operator: 'gte', value: 2 }, sig('nearby_partner_added', 60))),
+  },
 ];

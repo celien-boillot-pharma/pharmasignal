@@ -15,7 +15,7 @@ test('rejects a wrong password with a generic message', async ({ browser }) => {
   const ctx = await browser.newContext({ storageState: undefined });
   const page = await ctx.newPage();
   await page.goto('/');
-  await page.locator('input[type=email]').fill('admin@pharmagreen.local');
+  await page.locator('input[type=email]').fill('inconnu@pharmagreen.local');
   await page.locator('input[type=password]').fill('mauvais-mot-de-passe');
   await page.getByRole('button', { name: 'Se connecter' }).click();
   await expect(page.getByText(/identifiants|incorrect|invalide/i)).toBeVisible();

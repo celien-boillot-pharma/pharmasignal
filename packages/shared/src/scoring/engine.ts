@@ -82,6 +82,12 @@ export function computeFit(org: OrganizationInput, cfg: FitConfig): { fit: numbe
   const goodQuality = q !== null && q >= cfg.dataQuality.threshold;
   add('data_quality', `Qualité des données ${q ?? '?'} %`, goodQuality ? cfg.dataQuality.points : 0);
 
+  // Local network bonus: not part of the maximum, so it never dilutes the other criteria (ADR 0012).
+  const np = org.nearbyPartners ?? 0;
+  const nb = cfg.nearbyPartners;
+  const npPoints = np >= 3 ? nb.three : np >= 1 ? nb.one : 0;
+  add('nearby_partners', np > 0 ? `${np} partenaire${np > 1 ? 's' : ''} Pharmagreen à moins de ${nb.radiusKm} km` : `Aucun partenaire à moins de ${nb.radiusKm} km`, npPoints, npPoints ? 'bonus réseau local' : undefined);
+
   const max =
     Math.max(cfg.revenue.above2M, cfg.revenue.between1And2M, cfg.revenue.below1M, cfg.revenue.unknown) +
     Math.max(cfg.pharmacists.threeOrMore, cfg.pharmacists.two, cfg.pharmacists.one) +

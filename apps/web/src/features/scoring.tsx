@@ -237,6 +237,7 @@ export function ScoringPage() {
                 ['≥ 3 pharmaciens', 'pharmacists.threeOrMore'], ['2 pharmaciens', 'pharmacists.two'], ['1 pharmacien', 'pharmacists.one'],
                 ['Groupement partenaire', 'partnerGroupement'], ['Département couvert', 'coveredDepartment'], ['Email valide', 'validEmail'],
                 ['LinkedIn', 'linkedin'], ['Téléphone direct', 'directPhone'], ['Qualité ≥ seuil', 'dataQuality.points'],
+                ['Bonus ≥ 1 partenaire proche', 'nearbyPartners.one'], ['Bonus ≥ 3 partenaires proches', 'nearbyPartners.three'], ['Rayon « proche » (km)', 'nearbyPartners.radiusKm'],
               ] as const).map(([label, path]) => (
                 <div key={path} className="flex items-center justify-between">
                   <span className="text-muted">{label}</span>
@@ -302,7 +303,7 @@ function stripVersion(c: ScoringConfig): Omit<ScoringConfig, 'version'> {
   return rest;
 }
 
-type FitNumPath = 'revenue.above2M' | 'revenue.between1And2M' | 'revenue.below1M' | 'revenue.unknown' | 'pharmacists.threeOrMore' | 'pharmacists.two' | 'pharmacists.one' | 'partnerGroupement' | 'coveredDepartment' | 'validEmail' | 'linkedin' | 'directPhone' | 'dataQuality.points';
+type FitNumPath = 'revenue.above2M' | 'revenue.between1And2M' | 'revenue.below1M' | 'revenue.unknown' | 'pharmacists.threeOrMore' | 'pharmacists.two' | 'pharmacists.one' | 'partnerGroupement' | 'coveredDepartment' | 'validEmail' | 'linkedin' | 'directPhone' | 'dataQuality.points' | 'nearbyPartners.one' | 'nearbyPartners.three' | 'nearbyPartners.radiusKm';
 
 function getPath(fit: ScoringConfig['fit'], path: FitNumPath): number {
   const [a, b] = path.split('.') as [keyof ScoringConfig['fit'], string | undefined];

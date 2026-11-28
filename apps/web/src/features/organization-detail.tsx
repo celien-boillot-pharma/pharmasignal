@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { ArrowLeft, Ban, Copy, ExternalLink, Linkedin, Mail, MapPin, Phone, Wand2, Zap } from 'lucide-react';
+import { ArrowLeft, Ban, Copy, ExternalLink, Handshake, Linkedin, Mail, MapPin, Phone, Wand2, Zap } from 'lucide-react';
 import { useState } from 'react';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from 'recharts';
 import { formatContribution, TEMPERATURE_LABELS } from '@pg/shared';
@@ -118,6 +118,40 @@ function QuickActions({ orgId, orgPhone, contacts, editor, onBlacklist }: { orgI
         </>
       )}
     </div>
+  );
+}
+
+/** Pharmagreen clients around this pharmacy (ADR 0012). Names are internal: emails only get counts and cities. */
+function NetworkCard({ network, department }: { network: OrgDetail['nearbyPartners']; department: string | null }) {
+  const n = network.count ?? 0;
+  return (
+    <Card title={<span className="flex items-center gap-2"><Handshake size={14} className="text-brand" /> Réseau local</span>}>
+      <div className="space-y-2 p-4 text-[13px]">
+        {network.count === null ? (
+          <p className="text-muted">Pas de coordonnées pour cette officine : seul le département est pris en compte.</p>
+        ) : (
+          <p>
+            <span className="tabular text-lg font-semibold">{n}</span> partenaire{n > 1 ? 's' : ''} Pharmagreen à moins de {network.radiusKm} km
+          </p>
+        )}
+        <p className="text-muted">
+          {network.departmentCount ?? 0} partenaire{(network.departmentCount ?? 0) > 1 ? 's' : ''} dans le département{department ? ` (${department})` : ''}.
+        </p>
+        {network.items.length > 0 && (
+          <ul className="divide-y divide-border rounded-md border border-border">
+            {network.items.map((p) => (
+              <li key={p.id}>
+                <Link to="/officines/$id" params={{ id: p.id }} className="flex items-center justify-between gap-2 px-3 py-1.5 hover:bg-panel-2">
+                  <span className="min-w-0 truncate">{p.name}<span className="text-muted"> · {p.city}</span></span>
+                  <span className="tabular shrink-0 text-[12px] text-muted">{p.km.toLocaleString('fr-FR')} km</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="text-[11px] text-muted">Les noms restent internes : dans les emails, seuls le nombre et la ville du plus proche sont utilisés ({'{{phraseReseau}}'}).</p>
+      </div>
+    </Card>
   );
 }
 
@@ -271,6 +305,8 @@ export function OrganizationDetailPage({ id }: { id: string }) {
               {contacts.length === 0 && <li className="px-4 py-3 text-[13px] text-muted">Aucun contact identifié.</li>}
             </ul>
           </Card>
+
+          <NetworkCard network={q.data.nearbyPartners} department={o.department} />
 
           <Card title="Données">
             <dl className="grid grid-cols-2 gap-3 p-4 text-[13px]">

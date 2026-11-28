@@ -57,6 +57,13 @@
       "when": 1795793141697,
       "tag": "0007_auto_mode",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795857738675,
+      "tag": "0008_nearby_partners",
+      "breakpoints": true
     }
   ]
 }
