@@ -121,6 +121,7 @@ export function validateVariables(v: Partial<LemlistVariables>, evidence = '', e
   const issues: ValidationIssue[] = [];
   for (const k of REQUIRED_VARIABLES) if (!v[k]?.trim()) issues.push({ field: k, message: 'Variable vide', severity: 'error' });
   if (emailStatus === 'risky') issues.push({ field: 'email', message: 'Email risqué', severity: 'warning' });
+  if (emailStatus === 'unknown') issues.push({ field: 'email', message: 'Email non vérifié (domaine joignable)', severity: 'warning' });
   if (emailStatus === 'invalid') issues.push({ field: 'email', message: 'Email invalide', severity: 'error' });
   for (const k of ['icebreaker', 'accroche'] as const) {
     const t = v[k] ?? '';

@@ -88,6 +88,8 @@ function compileRule(r: RuleNode): SQL {
     }
     case 'suppressed':
       return r.operator === 'is_true' ? suppressedExists() : not(suppressedExists());
+    case 'is_demo':
+      return r.operator === 'is_true' ? sql`${organizations.isDemo} = true` : sql`${organizations.isDemo} = false`;
     case 'suppression_list': {
       const e = suppressedExists(v as string[]);
       return r.operator === 'in' ? e : not(e);
@@ -121,7 +123,9 @@ export function compileCondition(node: ConditionNode): SQL {
 export function compileListWhere(def: ListDefinition): SQL {
   const parts: SQL[] = [isNull(organizations.deletedAt), ne(organizations.status, 'closed'), compileCondition(def.condition)];
   if (def.excludeSuppressed) parts.push(not(suppressedExists()));
-  if (def.requireContact) parts.push(decisionMakerExists(sql`${contacts.email} is not null and ${contacts.emailStatus} in ('valid', 'risky')`));
+  // Reachable = a decision maker with an email that is not known to be invalid. Dead domains and bounces are marked
+  // invalid by the free checks (email-check-service); unverified emails pass and are flagged at review.
+  if (def.requireContact) parts.push(decisionMakerExists(sql`${contacts.email} is not null and ${contacts.emailStatus} <> 'invalid'`));
   return and(...parts) as SQL;
 }
 
