@@ -5,7 +5,7 @@
 ## Décision
 
 - **Partenaire** = officine cliente : `customer_status = 'client'`, ou entrée active dans la blacklist `clients_actifs` (HubSpot, Airtable). Une officine fermée ne compte pas.
-- **Calcul** (`refreshPartnerProximity`, en SQL) : distance orthodromique sur les coordonnées FINESS, avec un pré-filtre par rectangle. Le rayon se règle dans Scoring (`fit.nearbyPartners.radiusKm`, 30 km par défaut). Pour chaque officine, on stocke :
+- **Calcul** (`refreshPartnerProximity`, en SQL) : distance orthodromique sur les coordonnées FINESS, avec un pré-filtre par rectangle. Le rayon se règle dans Scoring (`fit.nearbyPartners.radiusKm`, **5 km** par défaut, voir plus bas). Pour chaque officine, on stocke :
   - le nombre de partenaires dans le rayon et leurs identifiants ;
   - la ville et la distance du plus proche ;
   - le nombre de partenaires du **département**, qui sert de repli quand une officine n'a pas de coordonnées.
@@ -21,3 +21,7 @@
 
 - La pertinence dépend de la fraîcheur des clients importés (HubSpot, Airtable). Un client retiré de `clients_actifs` sort du décompte au cycle suivant, sans signal négatif.
 - Le changement de rayon s'applique au cycle suivant. L'aperçu d'impact du scoring utilise les décomptes déjà calculés.
+
+## Calibrage sur les vraies données (2026-11-30)
+
+Premier import HubSpot : 2 725 clients actifs. À 30 km, une officine a en médiane 18 partenaires (90e centile : 166), et 98 % des officines ont le bonus : il ne distingue plus rien. À 5 km, la médiane tombe à 2 et environ un tiers des officines n'en ont aucun. Célien a choisi **5 km**. Le changement de rayon passe par une nouvelle version de la configuration de scoring (tracée), et le recalcul suivant ne crée aucun signal.

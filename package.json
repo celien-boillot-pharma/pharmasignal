@@ -24,7 +24,8 @@
     "setup": "node scripts/setup.mjs",
     "db:clean-tests": "pnpm --filter @pg/db db:clean-tests",
     "test:e2e": "pnpm --filter @pg/web test:e2e",
-    "audit:ui": "pnpm --filter @pg/web audit:ui"
+    "audit:ui": "pnpm --filter @pg/web audit:ui",
+    "db:demo": "pnpm --filter @pg/db db:demo"
   },
   "devDependencies": {
     "@eslint/js": "9.39.1",

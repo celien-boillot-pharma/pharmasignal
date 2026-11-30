@@ -278,7 +278,7 @@ describe('local network (ADR 0012)', () => {
     const three = computeFit({ ...base, nearbyPartners: 5 }, CFG.fit);
     expect(one.fit - none.fit).toBe(4);
     expect(three.fit - none.fit).toBe(6);
-    expect(one.contributions.find((c) => c.key === 'nearby_partners')?.label).toBe('1 partenaire Pharmagreen à moins de 30 km');
+    expect(one.contributions.find((c) => c.key === 'nearby_partners')?.label).toBe('1 partenaire Pharmagreen à moins de 5 km');
   });
   it('never exceeds 100', () => {
     const full = org({ id: 'f', lastRevenue: 3e6, pharmacistCount: 4, groupement: 'Giphar', department: '69', dataQualityScore: 90, targetContact: { emailStatus: 'valid', hasLinkedin: true, hasDirectPhone: true }, nearbyPartners: 9 });
@@ -286,7 +286,7 @@ describe('local network (ADR 0012)', () => {
   });
   it('parses an older config without the nearbyPartners block (defaults)', () => {
     const { nearbyPartners: _n, ...oldFit } = DEFAULT_SCORING_CONFIG.fit;
-    expect(scoringConfigSchema.parse({ ...DEFAULT_SCORING_CONFIG, fit: oldFit }).fit.nearbyPartners).toEqual({ radiusKm: 30, one: 4, three: 6 });
+    expect(scoringConfigSchema.parse({ ...DEFAULT_SCORING_CONFIG, fit: oldFit }).fit.nearbyPartners).toEqual({ radiusKm: 5, one: 4, three: 6 });
   });
   it('writes a sentence with counts and cities only, and lemlist variables that pass validation', () => {
     const o = { name: 'Pharmacie X', city: 'Lyon', department: '69', groupement: null, fiscalYearEnd: null };

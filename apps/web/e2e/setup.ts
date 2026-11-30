@@ -12,5 +12,12 @@ export default async function setup(config: FullConfig) {
   await page.getByRole('button', { name: 'Se connecter' }).click();
   await page.getByRole('navigation', { name: 'Navigation principale' }).waitFor({ timeout: 20_000 });
   await page.context().storageState({ path: 'e2e/.auth/admin.json' });
+  // The journeys run on the fictitious demo pharmacies. Real data alone is not enough (and must not be modified).
+  const demo = await page.request.get('/api/organizations?data=demo&pageSize=10');
+  const total = demo.ok() ? ((await demo.json()) as { total: number }).total : 0;
+  if (!total) {
+    await browser.close();
+    throw new Error('Données de démo masquées : lancez « pnpm db:demo restore » avant les tests, puis « pnpm db:demo hide » après.');
+  }
   await browser.close();
 }

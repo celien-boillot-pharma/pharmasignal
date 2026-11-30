@@ -35,7 +35,7 @@ On additionne les points des critères remplis. Le total maximum fait 100.
 | Téléphone direct | 5 |
 | Fiche de données complète à 80 % ou plus | 10 |
 
-**Bonus « réseau local »** (en plus de la grille, sans en changer le maximum) : +4 si au moins 1 client Pharmagreen est à moins de 30 km, +6 à partir de 3. Le Fit reste plafonné à 100. Ce bonus est volontairement léger : un réseau proche est un bon argument (« des pharmacies de votre secteur le font déjà »), pas une preuve d'intérêt. Les points et le rayon se règlent dans Scoring.
+**Bonus « réseau local »** (en plus de la grille, sans en changer le maximum) : +4 si au moins 1 client Pharmagreen est à moins de 5 km, +6 à partir de 3. Le Fit reste plafonné à 100. Ce bonus est volontairement léger : un réseau proche est un bon argument (« des pharmacies de votre secteur le font déjà »), pas une preuve d'intérêt. Les points et le rayon se règlent dans Scoring.
 
 Une officine **fermée** n'est pas notée : elle est exclue.
 
@@ -92,7 +92,7 @@ Le catalogue complet est dans l'écran **Scoring**.
 
 ### Le signal « nouveau partenaire à proximité »
 
-Quand une pharmacie devient cliente, chaque officine située dans le rayon (30 km par défaut) reçoit le signal **« Nouveau partenaire Pharmagreen à proximité »** : +10, demi-vie 30 jours, 2 occurrences comptées au maximum. Le premier calcul, ou un changement de rayon, ne crée aucun signal : on ne prévient que des **nouveautés**.
+Quand une pharmacie devient cliente, chaque officine située dans le rayon (5 km par défaut) reçoit le signal **« Nouveau partenaire Pharmagreen à proximité »** : +10, demi-vie 30 jours, 2 occurrences comptées au maximum. Le premier calcul, ou un changement de rayon, ne crée aucun signal : on ne prévient que des **nouveautés**.
 
 ---
 

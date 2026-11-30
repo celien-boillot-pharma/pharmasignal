@@ -164,6 +164,17 @@ export async function applySyncOutput(db: Db, source: string, out: SyncOutput, n
   for (const part of chunk(finessSet, 2000)) {
     for (const r of await db.select({ id: organizations.id, f: organizations.finessEt }).from(organizations).where(and(inArray(organizations.finessEt, part), isNull(organizations.deletedAt)))) if (r.f) byFiness.set(r.f, r.id);
   }
+  // Many CRMs store the legal-entity FINESS (EJ) in the « FINESS » field. Fallback (ADR 0002): an EJ that designates
+  // exactly one real, live pharmacy is as good as its establishment number. Ambiguous EJs are ignored.
+  const missingFiness = finessSet.filter((f) => !byFiness.has(f));
+  for (const part of chunk(missingFiness, 2000)) {
+    const rows = await db
+      .select({ ej: organizations.finessEj, id: sql<string>`min(${organizations.id}::text)`, n: sql<number>`count(*)::int` })
+      .from(organizations)
+      .where(and(inArray(organizations.finessEj, part), isNull(organizations.deletedAt), eq(organizations.isDemo, false)))
+      .groupBy(organizations.finessEj);
+    for (const r of rows) if (r.ej && r.n === 1) byFiness.set(r.ej, r.id);
+  }
   const sirets = siretSet.filter((s) => s.length === 14);
   const sirens = siretSet.filter((s) => s.length === 9);
   for (const part of chunk(sirets, 2000)) {

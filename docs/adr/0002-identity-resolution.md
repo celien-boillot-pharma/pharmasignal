@@ -49,3 +49,7 @@ HubSpot porte déjà `finess_geographique` (≈ 20 100 entreprises), `finess__ju
 - (+) Les cas douteux ne polluent pas le score.
 - (−) La file de revue demande du temps humain au démarrage, surtout pour l'import HubSpot initial. Mitigation : actions de masse et tri par confiance décroissante.
 - (−) Le FINESS ne fournit pas toujours le SIRET : il faut le compléter via SIRENE (adresse + NAF 47.73Z). C'est un job dédié en Phase 1.
+
+## Complément (2026-11-30) : FINESS juridique
+
+Premier import HubSpot réel : 1 485 entreprises sur 20 401 n'étaient pas reconnues, car leur champ « FINESS » contenait le **FINESS juridique (EJ)** et non celui de l'établissement (ET). Un FINESS reçu qui ne correspond à aucun ET est maintenant comparé aux EJ. Le rapprochement n'est retenu que si l'EJ désigne **une seule** officine réelle et active, et un EJ ambigu reste non reconnu. Résultat : 359 entreprises non reconnues au lieu de 1 485.

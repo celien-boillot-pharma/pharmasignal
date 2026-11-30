@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { eq, inArray, like } from 'drizzle-orm';
+import { and, eq, inArray, isNull, like, sql } from 'drizzle-orm';
 import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
 import { connectors, contacts, createDb, credentials, organizations, purgeTestArtifacts, pushItems, suppressionEntries, users, type Db } from '@pg/db';
@@ -51,6 +51,11 @@ describe.skipIf(!hasDb)('API (integration, local dev DB)', () => {
   };
 
   let admin: { cookie: string; csrf: string };
+  /** The push lifecycle and the CSV export need hot pharmacies with contacts: today only the demo data has them. */
+  let demoVisible = true;
+  const needsDemo = (ctx: { skip: (note?: string) => void }) => {
+    if (!demoVisible) ctx.skip('Données de démo masquées : « pnpm db:demo restore » pour jouer ce test.');
+  };
 
   beforeAll(async () => {
     ({ db, pool } = createDb(env.DATABASE_URL));
@@ -58,6 +63,8 @@ describe.skipIf(!hasDb)('API (integration, local dev DB)', () => {
     const r = await login(process.env.SEED_ADMIN_EMAIL ?? 'admin@pharmagreen.local', process.env.SEED_ADMIN_PASSWORD ?? '');
     expect(r.res.statusCode).toBe(200);
     admin = r;
+    const [d] = await db.select({ n: sql<number>`count(*)::int` }).from(organizations).where(and(eq(organizations.isDemo, true), isNull(organizations.deletedAt)));
+    demoVisible = (d?.n ?? 0) > 0;
   });
 
   afterAll(async () => {
@@ -240,7 +247,8 @@ describe.skipIf(!hasDb)('API (integration, local dev DB)', () => {
     expect(res.json().transitions).toBeTypeOf('object');
   });
 
-  it('previews and creates a dynamic list, then runs the full push lifecycle in dry-run', async () => {
+  it('previews and creates a dynamic list, then runs the full push lifecycle in dry-run', async (ctx) => {
+    needsDemo(ctx);
     const h = { cookie: admin.cookie, origin, 'x-csrf-token': admin.csrf };
     const definition = {
       condition: { kind: 'group', id: 'g', op: 'and', children: [{ kind: 'rule', id: 'r', field: 'temperature', operator: 'in', value: ['hot', 'warm'] }] },
@@ -299,7 +307,8 @@ describe.skipIf(!hasDb)('API (integration, local dev DB)', () => {
     await app.inject({ method: 'DELETE', url: `/api/lists/${listId}`, headers: h });
   });
 
-  it('forbids CSV export to readers and neutralizes formulas', async () => {
+  it('forbids CSV export to readers and neutralizes formulas', async (ctx) => {
+    needsDemo(ctx);
     const email = `exp-${RUN}@example.test`;
     await app.inject({ method: 'POST', url: '/api/admin/users', headers: { cookie: admin.cookie, origin, 'x-csrf-token': admin.csrf }, payload: { email, name: 'Exp', role: 'reader', password: 'Lecture-654321' } });
     const reader = await login(email, 'Lecture-654321');

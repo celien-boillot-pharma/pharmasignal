@@ -142,6 +142,7 @@ export const insightRoutes: FastifyPluginAsyncZod = async (app) => {
         type ? eq(signals.signalTypeKey, type) : undefined,
         source ? eq(signals.source, source) : undefined,
         review ? eq(signals.reviewStatus, review) : undefined,
+        isNull(organizations.deletedAt), // masked (deleted) pharmacies, e.g. hidden demo data, leave the feed
       );
       const [rows, [count], sources] = await Promise.all([
         app.db
@@ -165,7 +166,7 @@ export const insightRoutes: FastifyPluginAsyncZod = async (app) => {
           .orderBy(desc(signals.occurredAt))
           .limit(pageSize)
           .offset((page - 1) * pageSize),
-        app.db.select({ n: sql<number>`count(*)::int` }).from(signals).where(filter),
+        app.db.select({ n: sql<number>`count(*)::int` }).from(signals).innerJoin(organizations, eq(organizations.id, signals.organizationId)).where(filter),
         app.db.selectDistinct({ source: signals.source }).from(signals),
       ]);
       return {

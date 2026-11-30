@@ -14,7 +14,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "build": "tsc -p tsconfig.json",
-    "db:clean-tests": "tsx --env-file=../../.env scripts/clean-test-data.ts"
+    "db:clean-tests": "tsx --env-file=../../.env scripts/clean-test-data.ts",
+    "db:demo": "tsx --env-file=../../.env scripts/demo.ts"
   },
   "dependencies": {
     "@pg/shared": "workspace:*",

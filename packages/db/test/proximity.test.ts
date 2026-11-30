@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { and, eq, inArray, like, sql } from 'drizzle-orm';
 import type { OrgUpsert, SyncOutput } from '@pg/connectors';
-import { applySyncOutput, createDb, ensureReferenceData, NEARBY_PARTNER_SIGNAL, organizations, refreshPartnerProximity, signals, systemState, type Db } from '../src/index.js';
+import { applySyncOutput, createDb, ensureReferenceData, getActiveConfig, NEARBY_PARTNER_SIGNAL, organizations, refreshPartnerProximity, signals, systemState, type Db } from '../src/index.js';
 
 const hasDb = !!process.env.DATABASE_URL;
 const STAMP = String(Date.now()).slice(-6);
@@ -23,11 +23,14 @@ describe.skipIf(!hasDb)('partners nearby (integration, local dev DB)', () => {
   const row = async (f: string) => (await db.select().from(organizations).where(eq(organizations.finessEt, f)))[0]!;
   const nearbySignals = async () => db.select().from(signals).where(and(eq(signals.organizationId, ids.p!), eq(signals.signalTypeKey, NEARBY_PARTNER_SIGNAL)));
 
+  let R = 5; // active radius (km), read from the scoring configuration
+  const north = (km: number) => 45 + km / 111.2; // latitude offset from p, along a meridian
   beforeAll(async () => {
     ({ db, pool } = createDb());
     await ensureReferenceData(db);
-    // p = prospect; c1 ≈ 11 km away; far ≈ 55 km away; c2 ≈ 6 km; c3 ≈ 3 km.
-    await applySyncOutput(db, SRC, out({ organizations: [org(F(1), 45, -30), org(F(2), 45.1, -30), org(F(3), 45.5, -30), org(F(4), 45.05, -30.03), org(F(5), 45.02, -30.01)] }));
+    R = (await getActiveConfig(db)).fit.nearbyPartners.radiusKm;
+    // p = prospect; c1 at 0.4 R; far at 1.8 R (outside); c2 at 0.25 R; c3 at 0.1 R.
+    await applySyncOutput(db, SRC, out({ organizations: [org(F(1), 45, -30), org(F(2), north(0.4 * R), -30), org(F(3), north(1.8 * R), -30), org(F(4), north(0.25 * R), -30), org(F(5), north(0.1 * R), -30)] }));
     for (const [k, f] of Object.entries({ p: F(1), c1: F(2), far: F(3), c2: F(4), c3: F(5) })) ids[k] = (await row(f)).id;
     await makeClient(F(2));
     await makeClient(F(3));
@@ -44,10 +47,10 @@ describe.skipIf(!hasDb)('partners nearby (integration, local dev DB)', () => {
   it('counts clients within the radius, nearest first, without a signal on the first computation', async () => {
     await refreshPartnerProximity(db);
     const p = await row(F(1));
-    expect(p.nearbyPartnersCount).toBe(1); // c1 only, the 55 km one is outside
+    expect(p.nearbyPartnersCount).toBe(1); // c1 only, the one at 1.8 R is outside
     expect(p.nearestPartnerCity).toBe(`VILLE ${F(2).slice(-2)}`);
-    expect(p.nearestPartnerKm).toBeGreaterThan(10);
-    expect(p.nearestPartnerKm).toBeLessThan(12);
+    expect(p.nearestPartnerKm).toBeGreaterThan(0.38 * R);
+    expect(p.nearestPartnerKm).toBeLessThan(0.42 * R);
     expect(p.departmentPartnersCount).toBe(2);
     expect(await nearbySignals()).toHaveLength(0);
   });
@@ -75,7 +78,7 @@ describe.skipIf(!hasDb)('partners nearby (integration, local dev DB)', () => {
   });
 
   it('treats a bulk arrival of clients as an import, not as news', async () => {
-    const extra = Array.from({ length: 12 }, (_, i) => org(F(10 + i), 45 + 0.01 * (i + 1), -30.02));
+    const extra = Array.from({ length: 12 }, (_, i) => org(F(10 + i), north(0.05 * (i + 1) * R), -30));
     await applySyncOutput(db, SRC, out({ organizations: extra }));
     for (const o of extra) ids[o.finessEt!] = (await row(o.finessEt!)).id;
     await db.update(organizations).set({ customerStatus: 'client' }).where(inArray(organizations.finessEt, extra.map((o) => o.finessEt!)));

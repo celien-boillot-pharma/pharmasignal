@@ -60,7 +60,7 @@ export const FIELD_DEFS: readonly FieldDef[] = [
   { key: 'revenue', label: 'CA connu', group: 'Officine', type: 'number', operators: [...NUM, 'exists', 'not_exists'], unit: '€' },
   { key: 'pharmacist_count', label: 'Nombre de pharmaciens', group: 'Officine', type: 'number', operators: NUM },
   { key: 'data_quality', label: 'Qualité des données', group: 'Officine', type: 'number', operators: NUM, unit: '%' },
-  { key: 'nearby_partners', label: 'Partenaires Pharmagreen à proximité', group: 'Réseau', type: 'number', operators: NUM, description: 'Clients Pharmagreen dans le rayon réglé dans Scoring (30 km par défaut).' },
+  { key: 'nearby_partners', label: 'Partenaires Pharmagreen à proximité', group: 'Réseau', type: 'number', operators: NUM, description: 'Clients Pharmagreen dans le rayon réglé dans Scoring (5 km par défaut).' },
   { key: 'nearest_partner_km', label: 'Distance du partenaire le plus proche', group: 'Réseau', type: 'number', operators: [...NUM, 'exists', 'not_exists'], unit: 'km' },
   { key: 'department_partners', label: 'Partenaires dans le département', group: 'Réseau', type: 'number', operators: NUM },
   { key: 'has_valid_email', label: 'Titulaire avec email valide', group: 'Contact', type: 'boolean', operators: BOOL },
