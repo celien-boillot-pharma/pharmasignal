@@ -53,7 +53,9 @@ export async function connectorContext(db: Db, key: string, masterKey: string): 
 }
 
 /** Where the authorization server sends the person back (must be reachable by their browser). */
-export const oauthRedirectUrl = (): string => `${(process.env.API_PUBLIC_URL ?? `http://localhost:${process.env.API_PORT ?? 3001}`).replace(/\/$/, '')}/api/connectors/oauth/callback`;
+// Same origin as the web app by default: the dev server proxies /api to the API, and Caddy does the same in production.
+export const oauthRedirectUrl = (): string =>
+  `${(process.env.API_PUBLIC_URL ?? process.env.WEB_ORIGIN ?? `http://localhost:${process.env.API_PORT ?? 3001}`).replace(/\/$/, '')}/api/connectors/oauth/callback`;
 
 /** Encrypted OAuth store in `credentials` (`<connector>:oauth_*`), same AES-256-GCM key as every other secret. */
 export function oauthStore(db: Db, key: string, masterKey: string): OAuthStore {

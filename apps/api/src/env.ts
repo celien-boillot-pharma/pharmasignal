@@ -7,7 +7,7 @@ const envSchema = z.object({
   /** 127.0.0.1 in development; 0.0.0.0 inside the container (Caddy is the only public entry). */
   API_HOST: z.string().default('127.0.0.1'),
   WEB_ORIGIN: z.string().url().default('http://localhost:5173'),
-  /** Public URL of the API, used as the OAuth callback (`/api/connectors/oauth/callback`). Default: http://localhost:API_PORT. */
+  /** Public URL used for OAuth callbacks (`/api/connectors/oauth/callback`). Default: WEB_ORIGIN (proxied to the API). */
   API_PUBLIC_URL: z.string().url().optional(),
   MASTER_KEY: z.string().refine((v) => Buffer.from(v, 'base64').length === 32, 'MASTER_KEY must be 32 bytes base64'),
   MASTER_KEY_ID: z.string().default('k1'),

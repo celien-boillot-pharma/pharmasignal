@@ -23,7 +23,7 @@ C'est le parcours standard de la spécification d'autorisation MCP.
 
 ## Conséquences
 
-- L'adresse de retour doit être joignable par le navigateur de la personne : `API_PUBLIC_URL`, par défaut `http://localhost:3001`. Sur le serveur Medigreen, ce sera l'URL HTTPS publique.
+- L'adresse de retour doit être joignable par le navigateur de la personne : `API_PUBLIC_URL`, par défaut l’adresse de l’interface (`WEB_ORIGIN`, qui relaie `/api`) : `http://localhost:5173` en local. Sur le serveur Medigreen, ce sera l'URL HTTPS publique.
 - Si le serveur d'autorisation refuse une adresse de retour `http://localhost`, la connexion ne sera possible qu'une fois l'outil installé en HTTPS.
 
 ## Complément (2026-12-01) : Airtable en OAuth, en lecture
