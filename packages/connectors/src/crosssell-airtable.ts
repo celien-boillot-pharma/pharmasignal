@@ -217,7 +217,8 @@ export function buildCrossSellClients(
         visits: num(f[C.clients.f.visits]) ?? 0,
         lastVisitAt: day(f[C.clients.f.lastVisit]),
         calls: num(f[C.clients.f.calls]) ?? 0,
-        antiGaspi: Array.isArray(f[C.clients.f.antiGaspi]) ? (f[C.clients.f.antiGaspi] as unknown[]).length > 0 : (num(f[C.clients.f.antiGaspi]) ?? 0) > 0,
+        // « Anti Gaspi ONLINE » is 1 for 96 % of the clients (2026-12-01): not a signal. Only a linked anti-gaspi visit counts.
+        antiGaspi: Array.isArray(f[C.clients.f.antiGaspi]) && (f[C.clients.f.antiGaspi] as unknown[]).length > 0,
         ecoLever: /ecolog|écolog|gaspi/.test(lever),
         virtualPrinter: truthy(f[C.clients.f.virtualPrinter]),
         satisfaction: satisfactionOf(sat?.status ?? null),

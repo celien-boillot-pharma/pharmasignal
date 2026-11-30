@@ -77,10 +77,13 @@ export function computeCrossSell(m: CrossSellMetrics, now: Date): CrossSellResul
   };
 
   // A. Douleur « périmés » (up to ~45): how much expiring stock they handle today, by hand.
-  if (m.products12m >= 300) add('douleur', 'volume', `${m.products12m} produits donnés sur 12 mois`, 15);
-  else if (m.products12m >= 100) add('douleur', 'volume', `${m.products12m} produits donnés sur 12 mois`, 10);
-  else if (m.products12m >= 30) add('douleur', 'volume', `${m.products12m} produits donnés sur 12 mois`, 6);
-  else if (m.products12m > 0) add('douleur', 'volume', `${m.products12m} produits donnés sur 12 mois`, 3);
+  // Thresholds calibrated on the real clients (2026-12-01, donors over 12 months): median 180 products,
+  // top 25 % ≥ 386, top 10 % ≥ 763.
+  const vol = `${m.products12m} produits donnés sur 12 mois`;
+  if (m.products12m >= 750) add('douleur', 'volume', `${vol} (top 10 % des clients)`, 15);
+  else if (m.products12m >= 380) add('douleur', 'volume', `${vol} (top 25 %)`, 10);
+  else if (m.products12m >= 180) add('douleur', 'volume', vol, 6);
+  else if (m.products12m > 0) add('douleur', 'volume', vol, 3);
 
   if (m.revenue && m.revenue > 0 && m.value12m > 0) {
     const ratio = m.value12m / m.revenue;
@@ -93,7 +96,9 @@ export function computeCrossSell(m: CrossSellMetrics, now: Date): CrossSellResul
     add('douleur', 'rush', 'Dons concentrés juste avant la clôture : inventaire des périmés « en rush »', 8);
   if (m.valuePrev12m > 0 && m.value12m > m.valuePrev12m * 1.25)
     add('douleur', 'growth', `Valeur donnée en hausse de ${Math.round((m.value12m / m.valuePrev12m - 1) * 100)} % sur un an`, 6);
-  if (m.categories12m >= 5) add('douleur', 'categories', `${m.categories12m} catégories de produits différentes`, 4);
+  // Median 21 categories over 12 months, top 10 % ≥ 51.
+  if (m.categories12m >= 50) add('douleur', 'categories', `${m.categories12m} catégories de produits différentes (top 10 %)`, 4);
+  else if (m.categories12m >= 35) add('douleur', 'categories', `${m.categories12m} catégories de produits différentes`, 2);
 
   // B. Relation (up to ~30): receptive, active, healthy relationship.
   const lastDon = daysSince(m.lastDonAt, now);

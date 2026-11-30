@@ -12,7 +12,7 @@ const keys = (m: CrossSellMetrics) => computeCrossSell(m, NOW).contributions.map
 
 describe('cross-sell Exp-Easy scoring', () => {
   it('scores a big, loyal, active donor as a priority, with every point explained', () => {
-    const r = computeCrossSell({ ...base, vip: true, revenue: 2_400_000, pharmacists: 4, firstDonAt: '2025-01-10', lastDonAt: '2026-11-02', dons12m: 6, products12m: 420, value12m: 26_000, valuePrev12m: 15_000, categories12m: 7, lastVisitAt: '2026-06-01', fiscalYearEnd: '02-28' }, NOW);
+    const r = computeCrossSell({ ...base, vip: true, revenue: 2_400_000, pharmacists: 4, firstDonAt: '2025-01-10', lastDonAt: '2026-11-02', dons12m: 6, products12m: 820, value12m: 26_000, valuePrev12m: 15_000, categories12m: 55, lastVisitAt: '2026-06-01', fiscalYearEnd: '02-28' }, NOW);
     expect(r.tier).toBe('prioritaire');
     expect(r.score).toBeGreaterThanOrEqual(55);
     expect(r.contributions.find((c) => c.key === 'ratio')?.label).toBe('Dons = 1.1 % du CA (pertes élevées)');
@@ -37,7 +37,7 @@ describe('cross-sell Exp-Easy scoring', () => {
   });
 
   it('excludes clients already on Exp-Easy or not interested, but keeps their score visible', () => {
-    const r = computeCrossSell({ ...base, products12m: 400, followUp: 'client' }, NOW);
+    const r = computeCrossSell({ ...base, lastDonAt: '2026-11-01', products12m: 400, followUp: 'client' }, NOW);
     expect([r.excluded, r.tier, r.excludedReason]).toEqual([true, 'exclu', 'Déjà client Exp-Easy']);
     expect(r.score).toBeGreaterThan(0);
     expect(computeCrossSell({ ...base, followUp: 'pas_interesse' }, NOW).excludedReason).toBe('Pas intéressé par Exp-Easy');
