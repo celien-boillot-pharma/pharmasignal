@@ -301,6 +301,15 @@ function McpOAuth({ c, admin }: { c: Connector; admin: boolean }) {
   const connected = !!c.oauth?.connected;
   const isAirtable = c.key === 'airtable';
   const missingClient = isAirtable && !c.config.oauthClientId;
+  const [clientId, setClientId] = useState(String(c.config.oauthClientId ?? ''));
+  const saveClient = useMutation({
+    mutationFn: (v: string) => api(`/api/connectors/${c.key}`, { method: 'PATCH', body: { config: { oauthClientId: v } } }),
+    onSuccess: () => {
+      toast('Client ID enregistré : vous pouvez vous connecter.');
+      qc.invalidateQueries({ queryKey: ['connectors'] });
+    },
+    onError: (e) => toast(e.message, 'error'),
+  });
   return (
     <div className="rounded-md border border-border p-3 text-[13px]">
       {isAirtable && (
@@ -312,7 +321,14 @@ function McpOAuth({ c, admin }: { c: Connector; admin: boolean }) {
             <code className="rounded bg-panel-2 px-1.5 py-0.5 text-text">{c.oauth?.redirectUrl}</code>
             <button type="button" className="text-brand hover:underline" onClick={() => void navigator.clipboard?.writeText(c.oauth?.redirectUrl ?? '').then(() => toast('URL de retour copiée.'))}>Copier</button>
           </p>
-          <p>Puis collez le Client ID (et le secret s’il a été généré) dans les champs ci-dessous.</p>
+          <div className="flex items-end gap-2 pt-1">
+            <div className="flex-1">
+              <Label>Client ID de l’intégration</Label>
+              <Input disabled={!admin} placeholder="Collez le Client ID affiché par Airtable" value={clientId} onChange={(e) => setClientId(e.target.value)} />
+            </div>
+            <Button size="sm" disabled={!admin || !clientId.trim() || clientId.trim() === String(c.config.oauthClientId ?? '') || saveClient.isPending} onClick={() => saveClient.mutate(clientId.trim())}>Enregistrer</Button>
+          </div>
+          <p>Si Airtable a généré un secret, collez-le dans « OAuth : Client secret » plus bas. Ne collez rien dans « Personal Access Token » si vous utilisez l’OAuth.</p>
         </div>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -329,6 +345,10 @@ function McpOAuth({ c, admin }: { c: Connector; admin: boolean }) {
           </div>
         )}
       </div>
+      {missingClient && <p className="mt-1 text-[12px] text-warm">Bouton inactif : enregistrez d’abord le Client ID ci-dessus.</p>}
+      {isAirtable && c.secrets.token?.configured && (
+        <p className="mt-1 text-[12px] text-warm">Un Personal Access Token est enregistré : s’il est valide (« pat… »), il est utilisé à la place de l’OAuth. Retirez-le si vous passez par l’OAuth.</p>
+      )}
       <p className="mt-1 text-[11px] text-muted">
         {isAirtable
           ? 'Airtable vous demande d’autoriser l’accès en lecture aux bases que vous choisissez. L’accès se renouvelle seul (il expire après 60 jours sans aucune synchro). Un Personal Access Token collé reste prioritaire.'
@@ -353,7 +373,16 @@ function SetupTab({ c, admin, onPatch }: { c: Connector; admin: boolean; onPatch
     },
     onError: (e) => toast(e.message, 'error'),
   });
-  const textFields = c.fields.filter((f) => f.type !== 'secret');
+  // The Airtable OAuth client id is edited in the OAuth block itself.
+  const removeSecret = useMutation({
+    mutationFn: (field: string) => api(`/api/connectors/${c.key}/secret/${field}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      toast('Secret retiré.');
+      qc.invalidateQueries({ queryKey: ['connectors'] });
+    },
+    onError: (e) => toast(e.message, 'error'),
+  });
+  const textFields = c.fields.filter((f) => f.type !== 'secret' && !(c.oauth && f.key === 'oauthClientId'));
   const preset = CRON_PRESETS.some((p) => p.value === cron);
 
   return (
@@ -380,6 +409,9 @@ function SetupTab({ c, admin, onPatch }: { c: Connector; admin: boolean; onPatch
                 <div className="flex gap-2">
                   <Input type="password" autoComplete="off" disabled={!admin} placeholder={s?.configured ? 'Remplacer le secret…' : f.placeholder} value={values[f.key] ?? ''} onChange={(e) => setValues({ ...values, [f.key]: e.target.value })} />
                   <Button disabled={!admin || (values[f.key]?.length ?? 0) < 4 || saveSecret.isPending} onClick={() => saveSecret.mutate({ field: f.key, value: values[f.key] ?? '' })}>Enregistrer</Button>
+                  {s?.configured && admin && (
+                    <Button variant="ghost" disabled={removeSecret.isPending} onClick={() => removeSecret.mutate(f.key)} aria-label={`Retirer ${f.label}`}>Retirer</Button>
+                  )}
                 </div>
                 {f.help && <p className="mt-1 text-[11px] text-muted">{f.help}</p>}
               </div>

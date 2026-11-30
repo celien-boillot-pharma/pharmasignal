@@ -116,6 +116,10 @@ export const connectorRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app, 
       if (!row) return reply.code(404).send({ error: 'not_found', message: 'Connecteur inconnu.' });
       const field = catalogFor(row)?.fields.find((f) => f.key === req.body.field && f.type === 'secret');
       if (!field) return reply.code(400).send({ error: 'field', message: 'Champ secret inconnu pour ce connecteur.' });
+      // Airtable personal access tokens start with « pat ». Anything else is usually an OAuth client id or secret pasted
+      // in the wrong field — refusing it avoids a broken token silently overriding a working OAuth connection.
+      if ((row.key === 'airtable' || row.key.startsWith('airtable_')) && field.key === 'token' && !req.body.value.trim().startsWith('pat'))
+        return reply.code(400).send({ error: 'not_pat', message: 'Ce n’est pas un Personal Access Token Airtable (il commence par « pat »). Pour l’OAuth : Client ID dans son champ, secret dans « Client secret ».' });
       const enc = encryptSecret(req.body.value.trim(), env.MASTER_KEY, env.MASTER_KEY_ID);
       const credKey = `${row.key}:${field.key}`;
       await app.db

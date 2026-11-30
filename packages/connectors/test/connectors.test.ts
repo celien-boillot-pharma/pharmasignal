@@ -143,7 +143,7 @@ describe('Airtable adapter (mocked API)', () => {
       });
     }) as typeof fetch;
     const out = await adapterFor('airtable')!.run({
-      secrets: { token: 't' },
+      secrets: { token: 'patTEST.0000' },
       config: { baseId: 'app5fH0NwiVEaRran', tableId: 'tbl7DvsOR9NmRh5Nb', finessField: 'FINESS géographique', activeStatuses: ['Exclue', 'À vérifier'], motifField: 'Motif principal', defaultListKey: 'manuel' },
       fetch: f,
     });
@@ -164,7 +164,7 @@ describe('Airtable client base', () => {
         { id: 'r3', fields: { Statut: 'Partenaire' } },
       ] })) as unknown as typeof fetch;
     const out = await adapterFor('airtable_clients')!.run({
-      secrets: { token: 't' },
+      secrets: { token: 'patTEST.0000' },
       config: { baseId: 'appI8RJh0qCVKlA8o', tableId: 'tbl6dWnglWON0gBE5', statusMap: [{ value: 'Ex-client', listKey: 'ex_clients' }] },
       fetch: f,
     });
@@ -629,5 +629,14 @@ describe('Airtable OAuth 2.0 + PKCE (pre-registered integration, rules from the 
     await expect(oauth2AccessToken(AIRTABLE_OAUTH, { clientId: 'cid', redirectUrl }, store, f, now)).rejects.toThrow(/Reconnectez-vous/);
     expect(store.data.has('oauth_tokens')).toBe(false);
     expect(await oauth2AccessToken(AIRTABLE_OAUTH, { clientId: 'cid', redirectUrl }, memStore(), f, now)).toBeNull();
+  });
+});
+
+describe('Airtable access priority', () => {
+  it('ignores a value pasted in the token field that is not a personal access token, and says what to do', async () => {
+    const f = (async () => new Response('{}', { status: 200 })) as unknown as typeof fetch;
+    const h = await adapterFor('airtable')!.health({ secrets: { token: 'oauth-client-secret-pasted-here' }, config: { baseId: 'appAAAAAAAAAAAAAA', tableId: 'tbl1' }, fetch: f });
+    expect(h.ok).toBe(false);
+    expect(h.message).toMatch(/Personal Access Token|OAuth/);
   });
 });

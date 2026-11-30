@@ -18,7 +18,8 @@ interface RecordsPage {
 
 /** A pasted Personal Access Token wins; otherwise OAuth (authorized once with the person's account, refreshed here). */
 const auth = async (ctx: ConnectorContext): Promise<Record<string, string>> => {
-  if (ctx.secrets.token) return { authorization: `Bearer ${ctx.secrets.token}` };
+  // Only a real personal access token (« pat… ») takes priority; a value pasted in the wrong field is ignored.
+  if (ctx.secrets.token?.startsWith('pat')) return { authorization: `Bearer ${ctx.secrets.token}` };
   const clientId = airtableConfigSchema.parse(ctx.config).oauthClientId;
   if (clientId && ctx.oauth) {
     const access = await oauth2AccessToken(AIRTABLE_OAUTH, { clientId, clientSecret: ctx.secrets.oauthClientSecret ?? null, redirectUrl: ctx.oauth.redirectUrl }, ctx.oauth.store, ctx.fetch ?? fetch);
