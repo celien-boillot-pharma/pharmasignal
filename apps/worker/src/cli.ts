@@ -35,7 +35,7 @@ try {
       const t0 = Date.now();
       const r = await refreshPartnerProximity(db);
       const n = await recomputeScores(db);
-      console.log(`${r.partners} partenaires · ${r.pharmaciesWithPartners} officines avec au moins un partenaire à moins de ${r.radiusKm} km · ${r.signalsCreated} nouveau(x) signal(aux) · ${n} scores recalculés en ${Date.now() - t0} ms.`);
+      console.log(`${r.partners} partenaires · ${r.pharmaciesWithPartners} officines avec au moins un partenaire à moins de ${r.radiusKm} km · ${r.newPartners} nouveau(x) partenaire(s)${r.bulkImport ? ' (import massif : photo sans signal)' : ''} · ${r.signalsCreated} signal(aux) créé(s) · ${n} scores recalculés en ${Date.now() - t0} ms.`);
       break;
     }
     default:

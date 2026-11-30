@@ -430,6 +430,7 @@ export async function runConnectorSync(db: Db, key: string, opts: { masterKey: s
       await runEnabledRules(db);
       const prox = await refreshPartnerProximity(db);
       if (prox.signalsCreated) out.notes.push(`Partenaires proches : ${prox.signalsCreated} nouveau(x) signal(aux).`);
+      if (prox.bulkImport) out.notes.push(`Partenaires proches : ${prox.newPartners} nouveaux clients d'un coup, traités comme un import (aucun signal).`);
       await recomputeScores(db);
       for (const l of await db.select({ id: lists.id }).from(lists).where(and(isNull(lists.deletedAt), eq(lists.refresh, 'every_run')))) await refreshList(db, l.id);
       // Scenarios last (fresh scores and lists). They never push: at most a batch « à valider » (ADR 0009).

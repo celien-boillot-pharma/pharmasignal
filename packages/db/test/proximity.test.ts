@@ -66,10 +66,29 @@ describe.skipIf(!hasDb)('partners nearby (integration, local dev DB)', () => {
   });
 
   it('takes a silent snapshot after a radius change (no wave of signals)', async () => {
-    await db.update(systemState).set({ value: { radiusKm: 999 } }).where(eq(systemState.key, 'proximity'));
+    const [st] = await db.select().from(systemState).where(eq(systemState.key, 'proximity'));
+    await db.update(systemState).set({ value: { ...(st!.value as object), radiusKm: 999 } }).where(eq(systemState.key, 'proximity'));
     await makeClient(F(5));
     await refreshPartnerProximity(db);
     expect(await nearbySignals()).toHaveLength(1);
     expect((await row(F(1))).nearbyPartnersCount).toBe(3);
+  });
+
+  it('treats a bulk arrival of clients as an import, not as news', async () => {
+    const extra = Array.from({ length: 12 }, (_, i) => org(F(10 + i), 45 + 0.01 * (i + 1), -30.02));
+    await applySyncOutput(db, SRC, out({ organizations: extra }));
+    for (const o of extra) ids[o.finessEt!] = (await row(o.finessEt!)).id;
+    await db.update(organizations).set({ customerStatus: 'client' }).where(inArray(organizations.finessEt, extra.map((o) => o.finessEt!)));
+    const r = await refreshPartnerProximity(db);
+    expect(r.bulkImport).toBe(true);
+    expect(r.signalsCreated).toBe(0);
+    expect(await nearbySignals()).toHaveLength(1);
+    expect((await row(F(1))).nearbyPartnersCount).toBe(15);
+  });
+
+  it('never counts fictitious demo clients for a real pharmacy', async () => {
+    await db.update(organizations).set({ isDemo: true }).where(eq(organizations.finessEt, F(2)));
+    await refreshPartnerProximity(db);
+    expect((await row(F(1))).nearbyPartnersCount).toBe(14);
   });
 });
