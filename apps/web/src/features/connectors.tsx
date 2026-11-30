@@ -250,7 +250,7 @@ function ConnectorSheet({ connector: c, onClose }: { connector: Connector; onClo
           )}
           <Tabs className="mb-4" value={tab} onChange={setTab} tabs={[{ value: 'setup', label: 'Accès & synchro' }, { value: 'mapping', label: 'Ce qu’il alimente' }, { value: 'runs', label: 'Historique' }]} />
           {tab === 'setup' && <SetupTab c={c} admin={admin} onPatch={(b) => patch.mutate(b)} />}
-          {tab === 'mapping' && <MappingTab c={c} admin={admin} onSave={(config) => patch.mutate({ config }, { onSuccess: () => toast('Mapping enregistré. Il s’applique à la prochaine synchronisation.') })} />}
+          {tab === 'mapping' && <MappingTab key={c.lastTestAt ?? 'never'} c={c} admin={admin} onSave={(config) => patch.mutate({ config }, { onSuccess: () => toast('Mapping enregistré. Il s’applique à la prochaine synchronisation.') })} />}
           {tab === 'runs' && <RunsTab connectorKey={c.key} />}
         </>
       )}
