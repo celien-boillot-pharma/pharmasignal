@@ -73,10 +73,10 @@ describe.skipIf(!hasDb)('sync engine (integration, local dev DB)', () => {
     const again = await applySyncOutput(db, SRC, out({ contacts: [{ finess: f2, rpps: `R${f2}`, firstName: 'Test', lastName: 'Fictif', role: 'titulaire', email: null, phone: null, isDecisionMaker: true }] }));
     expect(again.contactsCreated).toBe(0);
     const sig = (email: string, k: string) => ({ typeKey: 'simulator_completed', occurredAt: '2026-11-20T10:00:00Z', email, evidence: { excerpt: 'test' }, dedupKey: `${SRC}:${k}` });
-    const s = await applySyncOutput(db, SRC, out({ signals: [sig(`CONTACT-${f2}@exemple.test`, 'a'), sig('inconnu@exemple.test', 'b')] }));
+    const s = await applySyncOutput(db, SRC, out({ signals: [sig(`CONTACT-${f2}@exemple.test`, 'a'), sig(`inconnu-${f2}@gmail.com`, 'b')] }));
     expect(s.signalsCreated).toBe(1);
     expect(s.pendingReview).toBe(1);
-    const s2 = await applySyncOutput(db, SRC, out({ signals: [sig(`contact-${f2}@exemple.test`, 'a'), sig('inconnu@exemple.test', 'b')] }));
+    const s2 = await applySyncOutput(db, SRC, out({ signals: [sig(`contact-${f2}@exemple.test`, 'a'), sig(`inconnu-${f2}@gmail.com`, 'b')] }));
     expect(s2.signalsCreated).toBe(0);
     expect(s2.pendingReview).toBe(0);
   });
