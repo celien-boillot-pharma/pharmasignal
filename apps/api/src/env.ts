@@ -4,6 +4,8 @@ const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   DATABASE_URL: z.string().url(),
   API_PORT: z.coerce.number().int().default(3001),
+  /** 127.0.0.1 in development; 0.0.0.0 inside the container (Caddy is the only public entry). */
+  API_HOST: z.string().default('127.0.0.1'),
   WEB_ORIGIN: z.string().url().default('http://localhost:5173'),
   /** Public URL of the API, used as the OAuth callback (`/api/connectors/oauth/callback`). Default: http://localhost:API_PORT. */
   API_PUBLIC_URL: z.string().url().optional(),

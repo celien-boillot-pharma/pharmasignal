@@ -1,0 +1,116 @@
+# Production stack on the Medigreen server (CLAUDE.md §14). Only Caddy is exposed (80/443).
+# Usage (from the repository root): see docs/RUNBOOK.md « Déploiement ».
+name: pharmagreen-signals
+
+x-app: &app
+  build:
+    context: ..
+    dockerfile: infra/Dockerfile
+    target: app
+  image: pharmagreen-signals-app:${APP_VERSION:-latest}
+  env_file: ../.env.production
+  environment:
+    NODE_ENV: production
+    DATABASE_URL: postgres://pharmagreen:${POSTGRES_PASSWORD}@postgres:5432/pharmagreen
+  restart: unless-stopped
+  networks: [internal]
+  read_only: false
+  security_opt: [no-new-privileges:true]
+
+services:
+  postgres:
+    image: postgres:16.6-alpine
+    environment:
+      POSTGRES_USER: pharmagreen
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD manquant dans infra/.env}
+      POSTGRES_DB: pharmagreen
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U pharmagreen -d pharmagreen']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    networks: [internal]
+    security_opt: [no-new-privileges:true]
+
+  # Migrations (with an advisory lock) then the idempotent bootstrap; runs at every deployment, then exits.
+  migrate:
+    <<: *app
+    working_dir: /app/packages/db
+    command: ['sh', '-c', './node_modules/.bin/tsx scripts/migrate.ts && ./node_modules/.bin/tsx scripts/bootstrap.ts']
+    restart: 'no'
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    <<: *app
+    working_dir: /app/apps/api
+    command: ['./node_modules/.bin/tsx', 'src/server.ts']
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://pharmagreen:${POSTGRES_PASSWORD}@postgres:5432/pharmagreen
+      API_HOST: 0.0.0.0
+      API_PORT: '3001'
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  worker:
+    <<: *app
+    working_dir: /app/apps/worker
+    command: ['./node_modules/.bin/tsx', 'src/worker.ts']
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3002/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  web:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile
+      target: web
+    image: pharmagreen-signals-web:${APP_VERSION:-latest}
+    environment:
+      DOMAIN: ${DOMAIN:?DOMAIN manquant dans infra/.env}
+    ports:
+      - '80:80'
+      - '443:443'
+      - '443:443/udp'
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api: { condition: service_healthy }
+    restart: unless-stopped
+    networks: [internal]
+
+  # Optional (CLAUDE.md §4): notifications and experiments. Never exposed publicly; never touches the database.
+  n8n:
+    image: n8nio/n8n:1.72.1
+    profiles: ['n8n']
+    environment:
+      N8N_HOST: localhost
+      N8N_SECURE_COOKIE: 'true'
+      N8N_BASIC_AUTH_ACTIVE: 'true'
+    volumes:
+      - n8n_data:/home/node/.n8n
+    restart: unless-stopped
+    networks: [internal]
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:
+  n8n_data:
+
+networks:
+  internal:

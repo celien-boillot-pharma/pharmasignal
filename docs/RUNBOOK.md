@@ -1,5 +1,61 @@
 # Runbook — exploitation
 
+## Déploiement sur le serveur Medigreen
+
+### Ce qu'il faut côté serveur (à demander à la DSI)
+- Linux 64 bits avec **Docker Engine** et le plugin **docker compose** ; 2 vCPU, 4 Go de RAM et 20 Go de disque suffisent.
+- Un sous-domaine (par exemple `signals.medigreen.fr`) dont le DNS pointe vers le serveur.
+- Les ports **80 et 443** ouverts depuis Internet (certificat HTTPS automatique), et un accès SSH.
+- Aucun autre port n'est exposé : Postgres, l'API, le worker et n8n restent sur le réseau interne Docker.
+
+### Première installation
+1. Cloner le dépôt sur le serveur, par exemple dans `/opt/pharmagreen-signals`.
+2. Créer `infra/.env` à partir de `infra/.env.example` : `DOMAIN`, `POSTGRES_PASSWORD` (`openssl rand -base64 32`), `BACKUP_PASSPHRASE`. Ranger la phrase de sauvegarde **aussi** dans le gestionnaire de mots de passe.
+3. Créer `.env.production` à partir de `.env.production.example` :
+   - `WEB_ORIGIN` et `API_PUBLIC_URL` = `https://<DOMAIN>` ;
+   - `MASTER_KEY` = **la même clé** que l'environnement actuel si l'on reprend ses données (sinon, recoller les clés dans Connecteurs) ;
+   - `BOOTSTRAP_ADMIN_EMAIL` et `BOOTSTRAP_ADMIN_PASSWORD` pour le premier Admin ;
+   - les garde-fous restent `LEMLIST_DRY_RUN=true` et `AUTO_PUSH_ENABLED=false`.
+4. `cd infra && docker compose build && docker compose up -d`. Le service `migrate` applique les migrations puis l'initialisation sans démo, s'arrête, et l'API démarre ensuite.
+5. Ouvrir `https://<DOMAIN>`, se connecter, **changer le mot de passe** (Administration), puis retirer `BOOTSTRAP_ADMIN_PASSWORD` de `.env.production`.
+6. Connecteurs : coller les clés, Tester, activer les synchros. Pour les outils internes en OAuth : « Se connecter avec mon compte ».
+7. Sauvegardes : ajouter la ligne cron indiquée en tête de `infra/backup.sh`, puis **tester une restauration** (section suivante).
+
+### Reprendre les données de l'environnement actuel
+1. Sur le Mac : `pg_dump --format=custom` de la base locale (port 54329), puis copie sur le serveur.
+2. Sur le serveur : `pg_restore` dans le conteneur `postgres` **avant** le premier `up` de l'API (même `MASTER_KEY`, sinon les secrets des connecteurs sont illisibles).
+3. Masquer la démo si elle est visible : `docker compose run --rm migrate sh -c './node_modules/.bin/tsx scripts/demo.ts hide'`.
+
+### Mise à jour
+```
+cd /opt/pharmagreen-signals && git pull
+cd infra && APP_VERSION=$(git rev-parse --short HEAD) docker compose build
+APP_VERSION=$(git rev-parse --short HEAD) docker compose up -d
+```
+Les migrations passent automatiquement, sous verrou. Vérifier ensuite `https://<DOMAIN>/health` et la page Connecteurs, où le worker doit être « actif ».
+
+### Retour arrière
+Relancer l'image précédente : `APP_VERSION=<commit précédent> docker compose up -d`. Les migrations sont additives (ajouts de colonnes et de tables) : l'ancienne version tourne sur le schéma plus récent. En cas de doute, restaurer la sauvegarde de la nuit (section suivante).
+
+### Sauvegardes et restauration
+- Sauvegarde : `infra/backup.sh`, chaque nuit par cron. Fichier `pg_dump` compressé puis chiffré (AES-256, PBKDF2), conservé 14 jours dans `infra/backups/`. Copier ce dossier hors du serveur (NAS, stockage objet).
+- **Test de restauration, une fois par mois** : `infra/restore.sh infra/backups/<fichier>`. La restauration se fait dans une base séparée `pharmagreen_restore` et affiche le nombre d'officines ; la production n'est pas touchée.
+- Restauration réelle :
+  1. `docker compose stop api worker` ;
+  2. `TARGET_DB=pharmagreen infra/restore.sh <fichier>` ;
+  3. `docker compose start api worker`.
+
+### Surveillance
+- `https://<DOMAIN>/health` (API + base). La page **Connecteurs** indique si le worker est actif et affiche la dernière synchro de chaque source.
+- Une synchro interrompue par un redémarrage est clôturée automatiquement au bout de 45 minutes, avec un message.
+- Journaux : `docker compose logs -f api worker`.
+
+## Premier envoi réel vers lemlist (une seule fois, contrôlé)
+1. Dans lemlist, créer une campagne **de test**, avec ta propre adresse comme seul destinataire possible, ou mettre la campagne en pause.
+2. Dans l'outil, préparer un envoi d'**un seul** contact depuis la liste « Première vague », puis le relire et le valider.
+3. Mettre `LEMLIST_DRY_RUN=false` dans `.env.production`, redémarrer `api` et `worker`, puis lancer l'envoi.
+4. Vérifier dans lemlist le lead et ses variables (`icebreaker`, `accroche`, `phraseReseau`…), puis remettre `LEMLIST_DRY_RUN=true` tant que le volume n'est pas décidé.
+
 > Document vivant. Les sections déploiement, sauvegardes et restauration seront complétées avec la mise en production.
 
 ## Calendly : webhook temps réel (production)

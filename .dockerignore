@@ -1,0 +1,16 @@
+# Never ship secrets, local data or build leftovers into an image.
+.env
+.env.*
+!.env.example
+.data
+.git
+.claude
+**/node_modules
+**/dist
+**/coverage
+**/*.log
+apps/web/e2e/.auth
+apps/web/test-results
+apps/web/playwright-report
+apps/web/e2e-audit
+infra/backups

@@ -120,7 +120,7 @@ const health = createServer((req, res) => {
   res.writeHead(req.url === '/health' ? 200 : 404, { 'content-type': 'application/json' });
   res.end(JSON.stringify({ status: 'ok', scheduled: Object.fromEntries(scheduled), queues: [...working] }));
 });
-health.listen(Number(process.env.WORKER_PORT ?? 3002), '127.0.0.1');
+health.listen(Number(process.env.WORKER_PORT ?? 3002), process.env.WORKER_HOST ?? '127.0.0.1');
 console.log('Worker prêt : synchronisations planifiées actives.');
 
 const stop = async (): Promise<void> => {

@@ -15,7 +15,9 @@
     "test": "vitest run",
     "build": "tsc -p tsconfig.json",
     "db:clean-tests": "tsx --env-file=../../.env scripts/clean-test-data.ts",
-    "db:demo": "tsx --env-file=../../.env scripts/demo.ts"
+    "db:demo": "tsx --env-file=../../.env scripts/demo.ts",
+    "db:bootstrap": "tsx --env-file=../../.env scripts/bootstrap.ts",
+    "migrate:prod": "tsx scripts/migrate.ts && tsx scripts/bootstrap.ts"
   },
   "dependencies": {
     "@pg/shared": "workspace:*",

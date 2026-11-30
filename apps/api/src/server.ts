@@ -16,4 +16,4 @@ const shutdown = async (): Promise<void> => {
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 
-await app.listen({ port: env.API_PORT, host: '127.0.0.1' });
+await app.listen({ port: env.API_PORT, host: env.API_HOST });
