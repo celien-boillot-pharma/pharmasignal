@@ -641,7 +641,7 @@ describe('Airtable access priority', () => {
   });
 });
 
-import { buildCrossSellClients, CROSSSELL_TABLES as XT, readAirtableTable } from '../src/crosssell-airtable.js';
+import { buildCrossSellClients, CROSSSELL_TABLES as XT, normalizeRevenue, readAirtableTable } from '../src/crosssell-airtable.js';
 
 describe('Cross-sell Exp-Easy — Airtable read (clients only, GET only)', () => {
   const now = new Date('2026-12-01T10:00:00Z');
@@ -673,6 +673,10 @@ describe('Cross-sell Exp-Easy — Airtable read (clients only, GET only)', () =>
     expect(a.metrics).toMatchObject({ statut: 'Donatrice', vip: true, dons12m: 1, products12m: 250, value12m: 9000, donsPrev12m: 1, valuePrev12m: 3000, categories12m: 2, fiscalYearEnd: '12-31', antiGaspi: true, satisfaction: 'positive', invoicesOverdue: 1, maxReminders: 2 });
     expect(a.metrics.preClosingShare).toBe(1); // 20 Nov is within 60 days of 31 Dec
     expect(out[1]!.metrics).toMatchObject({ statut: 'Partenaire', dons12m: 0, value12m: 0 });
+  });
+
+  it('normalizes the revenue typed in euros, thousands or millions, and treats 0 as unknown', () => {
+    expect([normalizeRevenue(3_100_000), normalizeRevenue(3), normalizeRevenue(2.4), normalizeRevenue(2200), normalizeRevenue(0), normalizeRevenue(null)]).toEqual([3_100_000, 3_000_000, 2_400_000, 2_200_000, null, null]);
   });
 
   it('only ever sends GET requests, by field ID, paginating with offset', async () => {

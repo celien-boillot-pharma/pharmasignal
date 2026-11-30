@@ -1,88 +1,138 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, ChevronRight, Download, Lock, Mail, Phone, RefreshCw, Search, Sparkles } from 'lucide-react';
-import { Fragment, useState } from 'react';
-import { Badge, Button, Card, EmptyState, ErrorState, Input, PageHeader, Select, Skeleton, Tooltip, useToast } from '@/components/ui';
+import { Check, ChevronDown, ChevronRight, Copy, Download, Lock, Mail, Phone, PhoneOff, RefreshCw, RotateCcw, Search, Sparkles, ThumbsDown } from 'lucide-react';
+import { useState } from 'react';
+import { Badge, Button, Card, EmptyState, ErrorState, Input, PageHeader, Select, Skeleton, useToast } from '@/components/ui';
 import { useAuth } from '@/features/auth';
 import { OrgLink } from '@/features/organizations';
 import { useDebounced } from '@/features/lists';
 import { api } from '@/lib/api';
-import { cn, fmtAgo, fmtEur } from '@/lib/utils';
+import { cn, fmtAgo, fmtDate, fmtEur } from '@/lib/utils';
 
 /**
  * Cross-sell « Exp-Easy » (ADR 0015) — mission Laurent. OUR CLIENTS ONLY, read from Airtable (never written to).
- * Score = douleur « périmés » + relation + bon moment − pénalités, every point explained.
+ * Pipeline in three clicks: Répondu / Pas répondu / Pas intéressé — each click files the client in its tab.
  */
 
 type Tier = 'prioritaire' | 'a_travailler' | 'plus_tard' | 'exclu';
-type FollowUp = 'a_appeler' | 'appele' | 'rdv' | 'essai' | 'client' | 'pas_interesse';
+type FollowUp = 'a_appeler' | 'appele' | 'repondu' | 'pas_repondu' | 'rdv' | 'essai' | 'client' | 'pas_interesse';
+type Stage = 'none' | 'repondu' | 'pas_repondu' | 'pas_interesse' | 'client';
+interface Contribution {
+  family: 'douleur' | 'relation' | 'moment' | 'penalite';
+  key: string;
+  label: string;
+  points: number;
+  why?: string;
+}
 interface Row {
   id: string;
   organizationId: string | null;
   name: string;
   city: string | null;
   department: string | null;
+  groupement: string | null;
   contactName: string | null;
   email: string | null;
   phone: string | null;
+  phoneSource: 'airtable' | 'finess' | null;
   score: number;
   tier: Tier;
   angle: string | null;
-  explanation: Array<{ family: string; key: string; label: string; points: number }>;
-  metrics: { statut: string | null; value12m: number; products12m: number; dons12m: number; lastDonAt: string | null };
+  explanation: Contribution[];
+  metrics: {
+    statut: string | null;
+    value12m: number;
+    products12m: number;
+    dons12m: number;
+    valuePrev12m: number;
+    donsPrev12m: number;
+    categories12m: number;
+    lastDonAt: string | null;
+    firstDonAt: string | null;
+    fiscalYearEnd: string | null;
+    pharmacists: number | null;
+    revenue: number | null;
+    vip: boolean;
+  };
   followUp: FollowUp | null;
   followUpNote: string | null;
   followUpAt: string | null;
   followUpByName: string | null;
 }
 
-const TIERS: Record<Tier, { label: string; tone: 'hot' | 'warm' | 'neutral' | 'danger' }> = {
+const TIERS: Record<Tier, { label: string; tone: 'hot' | 'warm' | 'neutral' }> = {
   prioritaire: { label: 'Prioritaire', tone: 'hot' },
   a_travailler: { label: 'À travailler', tone: 'warm' },
   plus_tard: { label: 'Plus tard', tone: 'neutral' },
   exclu: { label: 'Exclu', tone: 'neutral' },
 };
-const FOLLOW_UPS: Array<[FollowUp, string]> = [
-  ['a_appeler', 'À appeler'],
-  ['appele', 'Appelé'],
-  ['rdv', 'RDV pris'],
-  ['essai', 'Essai en cours'],
-  ['client', 'Client Exp-Easy'],
-  ['pas_interesse', 'Pas intéressé'],
+const STAGES: Array<{ key: Stage; label: string; hint: string }> = [
+  { key: 'none', label: 'À appeler', hint: 'Clients pas encore appelés, les meilleurs scores en premier' },
+  { key: 'repondu', label: 'Répondu', hint: 'Ils ont décroché : à suivre' },
+  { key: 'pas_repondu', label: 'Pas répondu', hint: 'À rappeler plus tard' },
+  { key: 'pas_interesse', label: 'Pas intéressé', hint: 'Sortis de la liste' },
+  { key: 'client', label: 'Client Exp-Easy', hint: 'Déjà équipés' },
 ];
-const FAMILY: Record<string, string> = { douleur: 'Douleur « périmés »', relation: 'Relation', moment: 'Bon moment', penalite: 'Pénalités' };
+const FAMILIES: Array<{ key: Contribution['family']; label: string; hint: string }> = [
+  { key: 'douleur', label: 'Douleur « périmés »', hint: 'Combien de produits à date courte ils gèrent aujourd’hui, à la main' },
+  { key: 'relation', label: 'Relation', hint: 'Est-ce qu’ils vont décrocher et nous écouter' },
+  { key: 'moment', label: 'Bon moment', hint: 'Pourquoi maintenant' },
+  { key: 'penalite', label: 'Points de vigilance', hint: 'Ce qui freine' },
+];
 
 export function CrossSellPage() {
   const { can } = useAuth();
   const editor = can('admin', 'growth');
   const qc = useQueryClient();
   const toast = useToast();
+  const [stage, setStage] = useState<Stage>('none');
   const [q, setQ] = useState('');
   const dq = useDebounced(q, 250);
   const [tier, setTier] = useState<Tier | ''>('');
-  const [follow, setFollow] = useState<string>('');
   const [open, setOpen] = useState<string | null>(null);
-  const params = { q: dq || undefined, tier: tier || undefined, followUp: follow || undefined };
+  const [limit, setLimit] = useState(100);
+  const params = { q: dq || undefined, tier: tier || undefined, followUp: stage, limit };
+  const key = ['crosssell', params];
   const query = useQuery({
-    queryKey: ['crosssell', params],
-    queryFn: () => api<{ lastSyncAt: string | null; tiers: Partial<Record<Tier, number>>; rows: Row[] }>('/api/crosssell', { query: params }),
+    queryKey: key,
+    queryFn: () => api<{ lastSyncAt: string | null; tiers: Partial<Record<Tier, number>>; pipeline: Partial<Record<Stage, number>>; hasMore: boolean; rows: Row[] }>('/api/crosssell', { query: params }),
+    placeholderData: (prev) => prev,
   });
   const sync = useMutation({
-    mutationFn: () => api<{ clients: number; matched: number; prioritaires: number }>('/api/crosssell/sync', { method: 'POST' }),
+    mutationFn: () => api<{ clients: number; prioritaires: number }>('/api/crosssell/sync', { method: 'POST' }),
     onSuccess: (r) => {
       toast(`${r.clients} clients relus depuis Airtable (lecture seule) : ${r.prioritaires} prioritaires.`);
       qc.invalidateQueries({ queryKey: ['crosssell'] });
     },
     onError: (e) => toast(e.message, 'error'),
   });
-  const setFollowUp = useMutation({
-    mutationFn: (v: { id: string; followUp: FollowUp | null; note?: string | null }) => api(`/api/crosssell/${v.id}`, { method: 'PATCH', body: { followUp: v.followUp, ...(v.note !== undefined ? { note: v.note } : {}) } }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['crosssell'] }),
+  const move = useMutation({
+    mutationFn: (v: { row: Row; to: FollowUp | null }) => api(`/api/crosssell/${v.row.id}`, { method: 'PATCH', body: { followUp: v.to } }),
+    // The row leaves the current tab right away; counts and lists refresh afterwards.
+    onMutate: async (v) => {
+      await qc.cancelQueries({ queryKey: key });
+      const prev = qc.getQueryData(key);
+      qc.setQueryData(key, (d: { rows: Row[] } | undefined) => (d ? { ...d, rows: d.rows.filter((r) => r.id !== v.row.id) } : d));
+      return { prev };
+    },
+    onSuccess: (_r, v) => toast(v.to ? `${v.row.name} → « ${STAGES.find((s) => s.key === v.to)?.label ?? v.to} »` : `${v.row.name} remis dans « À appeler »`),
+    onError: (e, _v, ctx) => {
+      if (ctx?.prev) qc.setQueryData(key, ctx.prev);
+      toast(e.message, 'error');
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: ['crosssell'] }),
+  });
+  const saveNote = useMutation({
+    mutationFn: (v: { row: Row; note: string | null }) => api(`/api/crosssell/${v.row.id}`, { method: 'PATCH', body: { followUp: v.row.followUp, note: v.note } }),
+    onSuccess: () => {
+      toast('Note enregistrée (dans l’outil uniquement).');
+      qc.invalidateQueries({ queryKey: ['crosssell'] });
+    },
     onError: (e) => toast(e.message, 'error'),
   });
 
   if (query.error) return <ErrorState error={query.error} />;
   const d = query.data;
-  const exportUrl = `/api/crosssell/export.csv?${new URLSearchParams(Object.entries(params).filter(([, v]) => v) as Array<[string, string]>).toString()}`;
+  const exportUrl = `/api/crosssell/export.csv?${new URLSearchParams(Object.entries({ q: dq, tier, followUp: stage }).filter(([, v]) => v) as Array<[string, string]>).toString()}`;
 
   return (
     <>
@@ -90,7 +140,7 @@ export function CrossSellPage() {
         title="Cross-sell Exp-Easy"
         subtitle={
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span>Quels clients Pharmagreen proposer en premier pour Exp-Easy (gestion des périmés, 289 € HT/an).</span>
+            <span>Quels clients appeler en premier pour Exp-Easy (gestion des périmés, 289 € HT/an).</span>
             <span className="inline-flex items-center gap-1 text-[12px] text-muted"><Lock size={11} /> Nos clients uniquement · Airtable en lecture seule{d?.lastSyncAt ? ` · mis à jour ${fmtAgo(d.lastSyncAt)}` : ''}</span>
           </span>
         }
@@ -106,11 +156,19 @@ export function CrossSellPage() {
         }
       />
 
-      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
-        {(Object.keys(TIERS) as Tier[]).map((t) => (
-          <button key={t} onClick={() => setTier(tier === t ? '' : t)} className={cn('rounded-lg border p-3 text-left transition-colors', tier === t ? 'border-brand bg-brand-soft/40' : 'border-border bg-panel hover:bg-panel-2')} aria-pressed={tier === t}>
-            <p className="text-[12px] text-muted">{TIERS[t].label}</p>
-            <p className="tabular text-xl font-semibold">{d?.tiers[t] ?? 0}</p>
+      {/* Pipeline: one tab per stage, with its count. */}
+      <div className="mb-3 flex flex-wrap gap-2" role="tablist" aria-label="Pipeline">
+        {STAGES.map((s) => (
+          <button
+            key={s.key}
+            role="tab"
+            aria-selected={stage === s.key}
+            title={s.hint}
+            onClick={() => { setStage(s.key); setOpen(null); setLimit(100); }}
+            className={cn('flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-[13px] font-medium transition-colors', stage === s.key ? 'border-brand bg-brand text-white' : 'border-border bg-panel hover:bg-panel-2')}
+          >
+            {s.label}
+            <span className={cn('tabular rounded-full px-1.5 text-[11px]', stage === s.key ? 'bg-white/20' : 'bg-panel-2 text-muted')}>{d?.pipeline[s.key] ?? 0}</span>
           </button>
         ))}
       </div>
@@ -121,135 +179,199 @@ export function CrossSellPage() {
             <Search size={13} className="absolute top-2.5 left-2.5 text-muted" />
             <Input className="w-full pl-8" placeholder="Pharmacie, ville, contact…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Rechercher" />
           </div>
-          <Select value={follow} onChange={(e) => setFollow(e.target.value)} aria-label="Suivi">
-            <option value="">Tous les suivis</option>
-            <option value="none">Pas encore traité</option>
-            {FOLLOW_UPS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          <Select value={tier} onChange={(e) => setTier(e.target.value as Tier | '')} aria-label="Priorité">
+            <option value="">Toutes priorités</option>
+            <option value="prioritaire">Prioritaires ({d?.tiers.prioritaire ?? 0})</option>
+            <option value="a_travailler">À travailler ({d?.tiers.a_travailler ?? 0})</option>
+            <option value="plus_tard">Plus tard ({d?.tiers.plus_tard ?? 0})</option>
           </Select>
-          {(q || tier || follow) && <Button size="sm" variant="ghost" onClick={() => { setQ(''); setTier(''); setFollow(''); }}>Réinitialiser</Button>}
+          <p className="ml-auto text-[12px] text-muted">{STAGES.find((s) => s.key === stage)?.hint}</p>
         </div>
 
         {query.isLoading ? (
-          <div className="space-y-2 p-3">{Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="h-12" />)}</div>
+          <div className="space-y-2 p-3">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-20" />)}</div>
         ) : !d?.rows.length ? (
-          <EmptyState title={d?.lastSyncAt ? 'Aucun client pour ces filtres' : 'Pas encore de données'} icon={<Sparkles size={20} />}>
-            {d?.lastSyncAt ? 'Changez les filtres.' : 'Cliquez sur « Mettre à jour depuis Airtable » : l’outil lit vos clients (lecture seule) et calcule leur score.'}
+          <EmptyState title={d?.lastSyncAt ? 'Personne ici pour l’instant' : 'Pas encore de données'} icon={<Sparkles size={20} />}>
+            {d?.lastSyncAt ? 'Les clients arrivent ici quand vous cliquez sur un des boutons du pipeline.' : 'Cliquez sur « Mettre à jour depuis Airtable » : l’outil lit vos clients (lecture seule) et calcule leur score.'}
           </EmptyState>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[860px] text-[13px]">
-              <thead className="bg-panel-2 text-left text-[12px] text-muted">
-                <tr>
-                  <th className="w-8 px-2 py-2" aria-label="Détail" />
-                  <th className="px-3 py-2">Score</th>
-                  <th className="px-3 py-2">Client</th>
-                  <th className="px-3 py-2">Contact</th>
-                  <th className="px-3 py-2">Dons 12 mois</th>
-                  <th className="px-3 py-2">Angle d’appel</th>
-                  <th className="px-3 py-2">Suivi</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {d.rows.map((r) => (
-                  <Fragment key={r.id}>
-                    <tr className={cn('align-top', r.tier === 'exclu' && 'opacity-60')}>
-                      <td className="px-2 py-2.5">
-                        <button className="grid size-6 place-items-center rounded hover:bg-panel-2" onClick={() => setOpen(open === r.id ? null : r.id)} aria-label={open === r.id ? 'Masquer le détail du score' : 'Voir le détail du score'} aria-expanded={open === r.id}>
-                          {open === r.id ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                        </button>
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <div className="flex items-center gap-2">
-                          <span className="tabular w-7 text-right font-semibold">{r.score}</span>
-                          <Badge tone={TIERS[r.tier].tone}>{TIERS[r.tier].label}</Badge>
-                        </div>
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <p className="font-medium">{r.organizationId ? <OrgLink id={r.organizationId} name={r.name} /> : r.name}</p>
-                        <p className="text-[12px] text-muted">{[r.city, r.department && `(${r.department})`, r.metrics.statut].filter(Boolean).join(' · ')}</p>
-                      </td>
-                      <td className="px-3 py-2.5 text-[12px]">
-                        <p>{r.contactName ?? '—'}</p>
-                        <div className="flex flex-wrap gap-2 text-muted">
-                          {r.phone && <a href={`tel:${r.phone.replace(/\s/g, '')}`} className="inline-flex items-center gap-1 hover:text-brand"><Phone size={11} /> {r.phone}</a>}
-                          {r.email && <a href={`mailto:${r.email}`} className="inline-flex items-center gap-1 hover:text-brand"><Mail size={11} /> {r.email}</a>}
-                        </div>
-                      </td>
-                      <td className="tabular px-3 py-2.5 text-[12px]">
-                        <p>{fmtEur(r.metrics.value12m)}</p>
-                        <p className="text-muted">{r.metrics.products12m} produits · {r.metrics.dons12m} don{r.metrics.dons12m > 1 ? 's' : ''}</p>
-                      </td>
-                      <td className="max-w-[280px] px-3 py-2.5 text-[12px]">{r.angle}</td>
-                      <td className="px-3 py-2.5">
-                        <Select
-                          value={r.followUp ?? ''}
-                          disabled={!editor || setFollowUp.isPending}
-                          onChange={(e) => setFollowUp.mutate({ id: r.id, followUp: (e.target.value || null) as FollowUp | null })}
-                          aria-label={`Suivi de ${r.name}`}
-                        >
-                          <option value="">— Non traité —</option>
-                          {FOLLOW_UPS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-                        </Select>
-                        {r.followUpAt && <p className="mt-1 text-[11px] text-muted">{r.followUpByName ?? '—'} · {fmtAgo(r.followUpAt)}</p>}
-                      </td>
-                    </tr>
-                    {open === r.id && (
-                      <tr className="bg-panel-2/50">
-                        <td />
-                        <td colSpan={6} className="px-3 py-3">
-                          <div className="grid gap-3 md:grid-cols-2">
-                            <div>
-                              <p className="mb-1 text-[12px] font-semibold">Pourquoi ce score</p>
-                              {r.explanation.length === 0 ? (
-                                <p className="text-[12px] text-muted">Aucun signal pour l’instant.</p>
-                              ) : (
-                                <ul className="space-y-1 text-[12px]">
-                                  {r.explanation.map((c) => (
-                                    <li key={c.key} className="flex gap-2">
-                                      <span className={cn('tabular w-8 shrink-0 text-right font-semibold', c.points > 0 ? 'text-brand' : 'text-danger')}>{c.points > 0 ? '+' : ''}{c.points}</span>
-                                      <span>{c.label} <span className="text-muted">· {FAMILY[c.family] ?? c.family}</span></span>
-                                    </li>
-                                  ))}
-                                </ul>
-                              )}
-                            </div>
-                            <NoteEditor row={r} disabled={!editor} onSave={(note) => setFollowUp.mutate({ id: r.id, followUp: r.followUp, note })} />
-                          </div>
-                        </td>
-                      </tr>
+          <ul className="divide-y divide-border">
+            {d.rows.map((r) => (
+              <li key={r.id} className={cn(r.tier === 'exclu' && 'opacity-70')}>
+                <div className="flex flex-wrap items-start gap-3 p-3 md:flex-nowrap">
+                  <ScoreBadge score={r.score} tier={r.tier} />
+
+                  <div className="min-w-0 flex-1">
+                    <p className="font-medium">{r.organizationId ? <OrgLink id={r.organizationId} name={r.name} /> : r.name}</p>
+                    <p className="text-[12px] text-muted">{[r.contactName, r.city, r.groupement].filter(Boolean).join(' · ') || '—'}</p>
+                    {r.angle && <p className="mt-1 text-[13px] italic">« {r.angle} »</p>}
+                    <button className="mt-1 inline-flex items-center gap-1 text-[12px] text-brand hover:underline" onClick={() => setOpen(open === r.id ? null : r.id)} aria-expanded={open === r.id}>
+                      {open === r.id ? <ChevronDown size={13} /> : <ChevronRight size={13} />} Pourquoi {r.score} points ?
+                    </button>
+                  </div>
+
+                  <PhoneBlock row={r} />
+
+                  <div className="flex w-full flex-wrap gap-1.5 md:w-auto md:flex-col">
+                    {stage === 'none' ? (
+                      <>
+                        <Button size="sm" variant="primary" disabled={!editor || move.isPending} onClick={() => move.mutate({ row: r, to: 'repondu' })}><Check size={13} /> Répondu</Button>
+                        <Button size="sm" disabled={!editor || move.isPending} onClick={() => move.mutate({ row: r, to: 'pas_repondu' })}><PhoneOff size={13} /> Pas rép.</Button>
+                        <Button size="sm" variant="ghost" disabled={!editor || move.isPending} onClick={() => move.mutate({ row: r, to: 'pas_interesse' })}><ThumbsDown size={13} /> Pas intéressé</Button>
+                      </>
+                    ) : (
+                      <>
+                        {stage === 'pas_repondu' && <Button size="sm" variant="primary" disabled={!editor || move.isPending} onClick={() => move.mutate({ row: r, to: 'repondu' })}><Check size={13} /> Répondu</Button>}
+                        {stage === 'repondu' && <Button size="sm" variant="primary" disabled={!editor || move.isPending} onClick={() => move.mutate({ row: r, to: 'client' })}><Check size={13} /> Client Exp-Easy</Button>}
+                        <Button size="sm" variant="ghost" disabled={!editor || move.isPending} onClick={() => move.mutate({ row: r, to: null })}><RotateCcw size={13} /> À appeler</Button>
+                        {r.followUpAt && <p className="text-[11px] text-muted">{r.followUpByName ?? '—'} · {fmtAgo(r.followUpAt)}</p>}
+                      </>
                     )}
-                  </Fragment>
-                ))}
-              </tbody>
-            </table>
+                  </div>
+                </div>
+                {open === r.id && <Detail row={r} editor={editor} onSaveNote={(note) => saveNote.mutate({ row: r, note })} />}
+              </li>
+            ))}
+          </ul>
+        )}
+        {d?.hasMore && (
+          <div className="border-t border-border p-3 text-center">
+            <Button size="sm" disabled={query.isFetching} onClick={() => setLimit((l) => l + 100)}>{query.isFetching ? 'Chargement…' : 'Afficher 100 clients de plus'}</Button>
           </div>
         )}
       </Card>
-      <p className="mt-2 text-[11px] text-muted">
-        Le suivi et les notes restent dans cet outil : rien n’est écrit dans Airtable. « Client Exp-Easy » et « Pas intéressé » sortent le client des priorités (son score reste visible).
-      </p>
+      <p className="mt-2 text-[11px] text-muted">Le pipeline et les notes restent dans cet outil : rien n’est écrit dans Airtable. « Pas intéressé » et « Client Exp-Easy » sortent le client des priorités ; son score reste visible.</p>
     </>
   );
 }
 
-function NoteEditor({ row, disabled, onSave }: { row: Row; disabled: boolean; onSave: (note: string | null) => void }) {
-  const [note, setNote] = useState(row.followUpNote ?? '');
+function ScoreBadge({ score, tier }: { score: number; tier: Tier }) {
+  const color = tier === 'prioritaire' ? 'var(--hot)' : tier === 'a_travailler' ? 'var(--warm)' : 'var(--muted)';
   return (
-    <div>
-      <p className="mb-1 text-[12px] font-semibold">Note d’appel</p>
-      <textarea
-        className="h-20 w-full rounded-md border border-border bg-panel p-2 text-[13px] focus:border-brand focus:outline-none"
-        value={note}
-        disabled={disabled}
-        onChange={(e) => setNote(e.target.value)}
-        aria-label={`Note pour ${row.name}`}
-        placeholder="Ce qui a été dit, prochaine étape…"
-      />
-      <div className="mt-1 flex justify-end">
-        <Tooltip content="Enregistrée dans l’outil uniquement">
-          <Button size="sm" disabled={disabled || note === (row.followUpNote ?? '')} onClick={() => onSave(note.trim() || null)}>Enregistrer la note</Button>
-        </Tooltip>
+    <div className="flex w-20 shrink-0 flex-col items-center gap-1">
+      <div className="grid size-12 place-items-center rounded-full border-[3px] text-[17px] font-semibold tabular-nums" style={{ borderColor: color, color }} aria-label={`Score ${score} sur 100`}>{score}</div>
+      <Badge tone={TIERS[tier].tone}>{TIERS[tier].label}</Badge>
+    </div>
+  );
+}
+
+/** « 0233371918 » → « 02 33 37 19 18 »; « +33233371918 » → « +33 2 33 37 19 18 ». Anything else unchanged. */
+const formatPhone = (p: string): string => {
+  const d = p.replace(/[^\d+]/g, '');
+  if (/^0\d{9}$/.test(d)) return d.replace(/(\d{2})(?=\d)/g, '$1 ').trim();
+  if (/^\+33\d{9}$/.test(d)) return `+33 ${d.slice(3, 4)} ${d.slice(4).replace(/(\d{2})(?=\d)/g, '$1 ')}`.trim();
+  return p;
+};
+
+function PhoneBlock({ row }: { row: Row }) {
+  const toast = useToast();
+  return (
+    <div className="w-full shrink-0 md:w-52">
+      {row.phone ? (
+        <>
+          <div className="flex items-center gap-1">
+            <a href={`tel:${row.phone.replace(/[^\d+]/g, '')}`} className="inline-flex items-center gap-1.5 rounded-md bg-brand-soft px-2.5 py-1.5 text-[15px] font-semibold text-brand tabular-nums hover:brightness-95" aria-label={`Appeler ${row.name} au ${row.phone}`}>
+              <Phone size={14} /> {formatPhone(row.phone)}
+            </a>
+            <button className="grid size-7 place-items-center rounded text-muted hover:bg-panel-2 hover:text-text" aria-label="Copier le numéro" onClick={() => void navigator.clipboard?.writeText(row.phone ?? '').then(() => toast('Numéro copié.'))}>
+              <Copy size={13} />
+            </button>
+          </div>
+          <p className="mt-0.5 text-[11px] text-muted">{row.phoneSource === 'finess' ? 'Numéro de l’officine (FINESS)' : 'Numéro du client (Airtable)'}</p>
+        </>
+      ) : (
+        <p className="text-[12px] text-muted">Pas de numéro connu</p>
+      )}
+      {row.email && <a href={`mailto:${row.email}`} className="mt-1 inline-flex max-w-full items-center gap-1 truncate text-[12px] text-muted hover:text-brand"><Mail size={11} /> {row.email}</a>}
+    </div>
+  );
+}
+
+function Detail({ row, editor, onSaveNote }: { row: Row; editor: boolean; onSaveNote: (note: string | null) => void }) {
+  const m = row.metrics;
+  const [note, setNote] = useState(row.followUpNote ?? '');
+  const positive = row.explanation.filter((c) => c.points > 0).reduce((s, c) => s + c.points, 0);
+  return (
+    <div className="space-y-4 border-t border-border bg-panel-2/40 px-3 py-4 md:pl-[104px]">
+      {/* How the score is built: one bar per family, then each point with its reason. */}
+      <div>
+        <p className="mb-2 text-[13px] font-semibold">Comment on arrive à {row.score} points</p>
+        <div className="mb-3 flex h-2.5 w-full overflow-hidden rounded-full bg-panel-2" aria-hidden="true">
+          {FAMILIES.filter((f) => f.key !== 'penalite').map((f) => {
+            const sub = row.explanation.filter((c) => c.family === f.key && c.points > 0).reduce((s, c) => s + c.points, 0);
+            return sub > 0 ? <div key={f.key} style={{ width: `${Math.min(100, sub)}%` }} className={f.key === 'douleur' ? 'bg-hot' : f.key === 'relation' ? 'bg-brand' : 'bg-warm'} /> : null;
+          })}
+        </div>
+        <div className="grid gap-4 md:grid-cols-2">
+          {FAMILIES.map((f) => {
+            const items = row.explanation.filter((c) => c.family === f.key);
+            if (!items.length) return null;
+            const sub = items.reduce((s, c) => s + c.points, 0);
+            return (
+              <section key={f.key}>
+                <p className="flex items-baseline justify-between gap-2 text-[12px] font-semibold">
+                  <span>{f.label}</span>
+                  <span className={cn('tabular', sub >= 0 ? 'text-brand' : 'text-danger')}>{sub > 0 ? '+' : ''}{sub}</span>
+                </p>
+                <p className="mb-1.5 text-[11px] text-muted">{f.hint}</p>
+                <ul className="space-y-2">
+                  {items.map((c) => (
+                    <li key={c.key} className="flex gap-2 text-[12px]">
+                      <span className={cn('tabular mt-0.5 h-fit w-9 shrink-0 rounded px-1 text-center text-[11px] font-semibold', c.points > 0 ? 'bg-brand-soft text-brand' : 'bg-hot-soft text-danger')}>{c.points > 0 ? '+' : ''}{c.points}</span>
+                      <span>
+                        <span className="font-medium">{c.label}</span>
+                        {c.why && <span className="block text-muted">{c.why}</span>}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            );
+          })}
+        </div>
+        <p className="mt-3 text-[11px] text-muted">
+          Total : {positive} points gagnés{positive !== row.score ? `, ${row.score - positive} de vigilance` : ''}, ramené entre 0 et 100. Prioritaire à partir de 55, à travailler à partir de 30.
+        </p>
+      </div>
+
+      {/* The client's own figures, to have them in mind during the call. */}
+      <div>
+        <p className="mb-2 text-[13px] font-semibold">Les chiffres du client</p>
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-[12px] sm:grid-cols-4">
+          <Fact label="Dons sur 12 mois">{m.dons12m} don{m.dons12m > 1 ? 's' : ''} · {fmtEur(m.value12m)}</Fact>
+          <Fact label="Produits donnés (12 mois)">{m.products12m}</Fact>
+          <Fact label="L’année d’avant">{m.donsPrev12m} don{m.donsPrev12m > 1 ? 's' : ''} · {fmtEur(m.valuePrev12m)}</Fact>
+          <Fact label="Catégories différentes">{m.categories12m}</Fact>
+          <Fact label="Dernier don">{m.lastDonAt ? fmtDate(m.lastDonAt) : '—'}</Fact>
+          <Fact label="Client depuis">{m.firstDonAt ? fmtDate(m.firstDonAt) : '—'}</Fact>
+          <Fact label="Clôture d’exercice">{m.fiscalYearEnd ? m.fiscalYearEnd.split('-').reverse().join('/') : '—'}</Fact>
+          <Fact label="Pharmaciens (RPPS)">{m.pharmacists ?? '—'}</Fact>
+          <Fact label="CA connu">{m.revenue ? fmtEur(m.revenue) : '—'}</Fact>
+          <Fact label="Statut Airtable">{[m.statut, m.vip ? 'VIP' : null].filter(Boolean).join(' · ') || '—'}</Fact>
+        </dl>
+      </div>
+
+      <div>
+        <p className="mb-1 text-[13px] font-semibold">Note d’appel</p>
+        <textarea
+          className="h-20 w-full rounded-md border border-border bg-panel p-2 text-[13px] focus:border-brand focus:outline-none"
+          value={note}
+          disabled={!editor}
+          onChange={(e) => setNote(e.target.value)}
+          aria-label={`Note pour ${row.name}`}
+          placeholder="Ce qui a été dit, prochaine étape…"
+        />
+        <div className="mt-1 flex justify-end">
+          <Button size="sm" disabled={!editor || note === (row.followUpNote ?? '')} onClick={() => onSaveNote(note.trim() || null)}>Enregistrer la note</Button>
+        </div>
       </div>
     </div>
   );
 }
+
+const Fact = ({ label, children }: { label: string; children: React.ReactNode }) => (
+  <div>
+    <dt className="text-[11px] text-muted">{label}</dt>
+    <dd className="tabular">{children}</dd>
+  </div>
+);

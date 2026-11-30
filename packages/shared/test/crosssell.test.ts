@@ -15,8 +15,8 @@ describe('cross-sell Exp-Easy scoring', () => {
     const r = computeCrossSell({ ...base, vip: true, revenue: 2_400_000, pharmacists: 4, firstDonAt: '2025-01-10', lastDonAt: '2026-11-02', dons12m: 6, products12m: 820, value12m: 26_000, valuePrev12m: 15_000, categories12m: 55, lastVisitAt: '2026-06-01', fiscalYearEnd: '02-28' }, NOW);
     expect(r.tier).toBe('prioritaire');
     expect(r.score).toBeGreaterThanOrEqual(55);
-    expect(r.contributions.find((c) => c.key === 'ratio')?.label).toBe('Dons = 1.1 % du CA (pertes élevées)');
-    expect(r.contributions.every((c) => c.label.length > 0)).toBe(true);
+    expect(r.contributions.find((c) => c.key === 'ratio')?.label).toBe('Dons = 1,1 % du CA (pertes élevées)');
+    expect(r.contributions.every((c) => c.label.length > 0 && c.why.length > 20)).toBe(true); // every point says why it matters
     expect(r.angle).toContain('2 600');
   });
 

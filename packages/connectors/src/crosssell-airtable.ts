@@ -71,6 +71,17 @@ const num = (v: unknown): number | null => {
   const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v.replace(/\s/g, '').replace(',', '.')) : Array.isArray(v) ? Number(v[0]) : NaN;
   return Number.isFinite(n) ? n : null;
 };
+/**
+ * « Dernier CA connu » is typed inconsistently in Airtable (2026-12-01): mostly euros (3 100 000), sometimes millions
+ * (« 3 ») or thousands, and 0 / empty when unknown. A pharmacy's revenue is never below 300 k€, which makes it safe.
+ */
+export function normalizeRevenue(v: number | null): number | null {
+  if (v === null || !Number.isFinite(v) || v <= 0) return null;
+  if (v < 100) return Math.round(v * 1_000_000);
+  if (v < 300_000) return Math.round(v * 1_000);
+  return Math.round(v);
+}
+
 export const sirenOf = (v: unknown): string | null => {
   const s = (str(v) ?? '').replace(/\D/g, '');
   return s.length === 9 ? s : s.length === 14 ? s.slice(0, 9) : s.length > 0 && s.length < 9 ? s.padStart(9, '0') : null;
@@ -203,7 +214,7 @@ export function buildCrossSellClients(
       metrics: {
         statut: str(f[C.clients.f.statut]),
         vip: truthy(f[C.clients.f.vip]),
-        revenue: num(f[C.clients.f.revenue]),
+        revenue: normalizeRevenue(num(f[C.clients.f.revenue])),
         fiscalYearEnd,
         firstDonAt: first ? new Date(first).toISOString().slice(0, 10) : null,
         lastDonAt: last ? new Date(last).toISOString().slice(0, 10) : null,

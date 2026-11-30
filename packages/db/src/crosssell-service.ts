@@ -24,13 +24,13 @@ export interface CrossSellSyncReport {
 /** `removalScope` (tests): only accounts whose Airtable id starts with it can be marked removed. */
 export async function storeCrossSellClients(db: Db, clients: CrossSellClient[], now = new Date(), removalScope?: string): Promise<CrossSellSyncReport> {
   const sirens = [...new Set(clients.map((c) => c.siren).filter(Boolean) as string[])];
-  const orgBySiren = new Map<string, { id: string; pharmacists: number | null }>();
+  const orgBySiren = new Map<string, { id: string; pharmacists: number | null; revenue: number | null }>();
   for (let i = 0; i < sirens.length; i += 2000) {
     for (const r of await db
-      .select({ id: organizations.id, siren: organizations.siren, pc: organizations.pharmacistCount })
+      .select({ id: organizations.id, siren: organizations.siren, pc: organizations.pharmacistCount, rev: organizations.lastRevenue })
       .from(organizations)
       .where(and(inArray(organizations.siren, sirens.slice(i, i + 2000)), isNull(organizations.deletedAt), eq(organizations.isDemo, false))))
-      if (r.siren && !orgBySiren.has(r.siren)) orgBySiren.set(r.siren, { id: r.id, pharmacists: r.pc });
+      if (r.siren && !orgBySiren.has(r.siren)) orgBySiren.set(r.siren, { id: r.id, pharmacists: r.pc, revenue: r.rev });
   }
   const orgIds = [...orgBySiren.values()].map((o) => o.id);
   const newOwner = new Map<string, string>();
@@ -51,6 +51,8 @@ export async function storeCrossSellClients(db: Db, clients: CrossSellClient[], 
     const follow = existing.get(c.airtableId) ?? null;
     const metrics: CrossSellMetrics = {
       ...c.metrics,
+      // Published revenue from the company registry first (reliable), else the normalized Airtable value.
+      revenue: org?.revenue ?? c.metrics.revenue,
       pharmacists: org?.pharmacists ?? null,
       newOwnerAt: org ? (newOwner.get(org.id)?.slice(0, 10) ?? null) : null,
       followUp: follow === 'client' || follow === 'pas_interesse' ? follow : null,

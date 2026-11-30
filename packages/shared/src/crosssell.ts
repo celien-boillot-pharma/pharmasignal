@@ -36,9 +36,36 @@ export interface CrossSellMetrics {
 export interface CrossSellContribution {
   family: 'douleur' | 'relation' | 'moment' | 'penalite';
   key: string;
+  /** What we observed, with the client's own figures. */
   label: string;
   points: number;
+  /** Why it matters for selling Exp-Easy (one sentence, for the person who calls). */
+  why: string;
 }
+
+/** Why each signal matters for Exp-Easy — shown next to the points. */
+export const CROSSSELL_WHY: Record<string, string> = {
+  volume: 'Plus une pharmacie donne de produits, plus elle a de périmés à repérer chaque mois : c’est exactement ce qu’Exp-Easy accélère (scan en rayon, 10 s par produit).',
+  ratio: 'Des dons élevés par rapport au CA signalent des pertes importantes : anticiper les dates courtes (promo, retour labo) fait économiser bien plus que les 289 €/an.',
+  rush: 'Tous les dons arrivent juste avant la clôture : l’équipe fait son inventaire des périmés en urgence. Exp-Easy annonce 1 semaine au lieu d’1 mois.',
+  growth: 'Le volume donné augmente : le problème des périmés grossit, le bon moment pour outiller l’équipe.',
+  categories: 'Beaucoup de catégories différentes = beaucoup de références à suivre : un cahier papier devient ingérable, l’application trie par date et par zone.',
+  active: 'Client actif récemment : il nous connaît, il répond, l’appel est naturel.',
+  seniority: 'Client fidèle depuis plusieurs mois : la confiance est installée pour proposer un nouvel outil.',
+  vip: 'Client marqué VIP : relation privilégiée, à traiter en priorité.',
+  contact: 'Échange récent avec l’équipe (visite ou appels) : le contact est chaud.',
+  antigaspi: 'Sensible à l’anti-gaspi : Exp-Easy met en avant les promotions anti-gaspillage et le don.',
+  satisfaction: 'Satisfait de Pharmagreen : plus enclin à essayer une autre solution du groupe.',
+  new_owner: 'Un repreneur remet à plat ses process : c’est le meilleur moment pour installer un nouvel outil.',
+  team: 'Plus il y a de pharmaciens, plus le cahier des périmés coûte d’heures et de coordination ; l’application est multi-utilisateurs.',
+  size: 'Grosse officine : beaucoup de stock, donc beaucoup de produits à date courte.',
+  closing: 'Clôture d’exercice proche : moment où l’on fait le point sur les périmés (et sur les dons).',
+  digital: 'Déjà équipée d’outils numériques Pharmagreen : prise en main facile.',
+  reactivation: 'Partenaire qui ne donne plus : Exp-Easy l’aiderait à repérer les produits à temps… et relancerait les dons.',
+  unhappy: 'Mécontent de Pharmagreen : mauvais moment pour proposer autre chose.',
+  billing: 'Factures en retard ou relancées : régler d’abord la relation commerciale.',
+  churn: 'Aucun don depuis plus d’un an : la relation est à relancer avant de vendre.',
+};
 
 export interface CrossSellResult {
   score: number;
@@ -73,7 +100,7 @@ export function daysToClosing(mmdd: string | null, now: Date): number | null {
 export function computeCrossSell(m: CrossSellMetrics, now: Date): CrossSellResult {
   const c: CrossSellContribution[] = [];
   const add = (family: CrossSellContribution['family'], key: string, label: string, points: number) => {
-    if (points !== 0) c.push({ family, key, label, points });
+    if (points !== 0) c.push({ family, key, label, points, why: CROSSSELL_WHY[key] ?? '' });
   };
 
   // A. Douleur « périmés » (up to ~45): how much expiring stock they handle today, by hand.
@@ -87,8 +114,8 @@ export function computeCrossSell(m: CrossSellMetrics, now: Date): CrossSellResul
 
   if (m.revenue && m.revenue > 0 && m.value12m > 0) {
     const ratio = m.value12m / m.revenue;
-    if (ratio >= 0.01) add('douleur', 'ratio', `Dons = ${(ratio * 100).toFixed(1)} % du CA (pertes élevées)`, 10);
-    else if (ratio >= 0.005) add('douleur', 'ratio', `Dons = ${(ratio * 100).toFixed(1)} % du CA`, 6);
+    if (ratio >= 0.01) add('douleur', 'ratio', `Dons = ${(ratio * 100).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} % du CA (pertes élevées)`, 10);
+    else if (ratio >= 0.005) add('douleur', 'ratio', `Dons = ${(ratio * 100).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} % du CA`, 6);
   } else if (m.value12m >= 5000) add('douleur', 'ratio', `${eur(m.value12m)} de produits donnés sur 12 mois`, 8);
   else if (m.value12m >= 2000) add('douleur', 'ratio', `${eur(m.value12m)} de produits donnés sur 12 mois`, 5);
 

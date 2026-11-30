@@ -665,7 +665,7 @@ export const crosssellAccounts = pgTable(
     explanation: jsonb('explanation').notNull().default([]),
     angle: text('angle'),
     /** Team follow-up (Laurent): stored in the platform only. */
-    followUp: text('follow_up', { enum: ['a_appeler', 'appele', 'rdv', 'essai', 'client', 'pas_interesse'] }),
+    followUp: text('follow_up', { enum: ['a_appeler', 'appele', 'repondu', 'pas_repondu', 'rdv', 'essai', 'client', 'pas_interesse'] }),
     followUpNote: text('follow_up_note'),
     followUpBy: uuid('follow_up_by').references(() => users.id),
     followUpAt: timestamp('follow_up_at', { withTimezone: true }),
