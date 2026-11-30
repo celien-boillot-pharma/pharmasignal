@@ -51,6 +51,10 @@ describe.skipIf(!hasDb)('API (integration, local dev DB)', () => {
   };
 
   let admin: { cookie: string; csrf: string };
+  // This suite runs on the local dev database, which may hold REAL connector keys: snapshot them and put them back.
+  const TOUCHED_SECRETS = ['hubspot:token', 'calendly:webhookSigningKey'];
+  let savedSecrets: Array<typeof credentials.$inferSelect> = [];
+  let savedConnectors: Array<typeof connectors.$inferSelect> = [];
   /** The push lifecycle and the CSV export need hot pharmacies with contacts: today only the demo data has them. */
   let demoVisible = true;
   const needsDemo = (ctx: { skip: (note?: string) => void }) => {
@@ -59,6 +63,8 @@ describe.skipIf(!hasDb)('API (integration, local dev DB)', () => {
 
   beforeAll(async () => {
     ({ db, pool } = createDb(env.DATABASE_URL));
+    savedSecrets = await db.select().from(credentials).where(inArray(credentials.key, TOUCHED_SECRETS));
+    savedConnectors = await db.select().from(connectors).where(inArray(connectors.key, ['hubspot', 'calendly']));
     app = await buildApp(env, db, { logger: false, loginRateMax: 1000 });
     const r = await login(process.env.SEED_ADMIN_EMAIL ?? 'admin@pharmagreen.local', process.env.SEED_ADMIN_PASSWORD ?? '');
     expect(r.res.statusCode).toBe(200);
@@ -70,8 +76,11 @@ describe.skipIf(!hasDb)('API (integration, local dev DB)', () => {
   afterAll(async () => {
     // Users referenced by the immutable audit log cannot be deleted: deactivate test accounts instead.
     await db.update(users).set({ isActive: false }).where(like(users.email, `%${RUN}%`));
-    await db.delete(credentials).where(inArray(credentials.key, ['hubspot:token', 'calendly:webhookSigningKey']));
-    await db.update(connectors).set({ lastTestOk: null, lastTestMessage: null, enabled: false }).where(eq(connectors.key, 'hubspot'));
+    await db.delete(credentials).where(inArray(credentials.key, TOUCHED_SECRETS));
+    if (savedSecrets.length) await db.insert(credentials).values(savedSecrets);
+    for (const c of savedConnectors) {
+      await db.update(connectors).set({ lastTestOk: c.lastTestOk, lastTestMessage: c.lastTestMessage, lastTestAt: c.lastTestAt, enabled: c.enabled, config: c.config }).where(eq(connectors.key, c.key));
+    }
     await db.delete(connectors).where(like(connectors.key, `mcp_test_${RUN}%`));
     await purgeTestArtifacts(db, RUN); // lists, scenarios and batches created by this run, even after a failure
     await app.close();
