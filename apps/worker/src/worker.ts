@@ -4,8 +4,8 @@
  */
 import { createServer } from 'node:http';
 import PgBoss from 'pg-boss';
-import { eq, sql } from 'drizzle-orm';
-import { claimEnrichments, connectors, createDb, processAutoBatches, runConnectorSync, runEnrichment, scores, systemState } from '@pg/db';
+import { and, eq, lt, sql } from 'drizzle-orm';
+import { claimEnrichments, connectors, createDb, processAutoBatches, runConnectorSync, runEnrichment, scores, syncRuns, systemState } from '@pg/db';
 import { SNAPSHOT_QUEUE, syncQueue } from './jobs.js';
 
 const DATABASE_URL = process.env.DATABASE_URL;
@@ -101,6 +101,20 @@ const autoTimer = setInterval(async () => {
     autoRunning = false;
   }
 }, 60_000);
+// A sync interrupted by a restart (deploy, crash, file change in dev) would stay « en cours » forever: after 45 min
+// without finishing, it is closed as failed with an explicit message. The longest run (registry, ~10 min) is far below.
+const STALE_RUN_MS = 45 * 60_000;
+async function closeStaleRuns(): Promise<void> {
+  const closed = await db
+    .update(syncRuns)
+    .set({ status: 'failed', finishedAt: new Date(), error: 'Synchronisation interrompue (redémarrage du worker). Relancez-la.' })
+    .where(and(eq(syncRuns.status, 'running'), lt(syncRuns.startedAt, new Date(Date.now() - STALE_RUN_MS))))
+    .returning({ key: syncRuns.connectorKey });
+  if (closed.length) console.log(`[sync] ${closed.length} synchro(s) interrompue(s) clôturée(s) : ${closed.map((c) => c.key).join(', ')}`);
+}
+await closeStaleRuns().catch((e) => console.error('[sync] stale runs', (e as Error).message));
+const staleTimer = setInterval(() => void closeStaleRuns().catch(() => undefined), 5 * 60_000);
+
 // Local health endpoint (CLAUDE.md §12) — bound to loopback only.
 const health = createServer((req, res) => {
   res.writeHead(req.url === '/health' ? 200 : 404, { 'content-type': 'application/json' });
@@ -113,6 +127,7 @@ const stop = async (): Promise<void> => {
   clearInterval(timer);
   clearInterval(enrichTimer);
   clearInterval(autoTimer);
+  clearInterval(staleTimer);
   health.close();
   await db.delete(systemState).where(eq(systemState.key, 'worker')).catch(() => {});
   await boss.stop({ graceful: true, timeout: 20_000 });
