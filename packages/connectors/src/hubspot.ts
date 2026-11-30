@@ -119,6 +119,24 @@ export const hubspotAdapter: ConnectorAdapter = {
       }
     }
     out.notes.push(`${companies.size} entreprises lues, ${out.links.length} avec FINESS ou SIRET, ${out.suppressions.length} faits de blacklist.`);
+
+    // Contacts → known emails of each pharmacy (primary company), so that simulator submissions (email only) match.
+    // Needs the read scope on contacts; without it the step is skipped with a clear note (nothing else changes).
+    try {
+      out.knownEmails = [];
+      for await (const ct of paginate('/crm/v3/objects/contacts?archived=false&properties=email,firstname,lastname,associatedcompanyid', ctx)) {
+        out.read += 1;
+        const email = ct.properties.email?.trim().toLowerCase();
+        const companyId = ct.properties.associatedcompanyid;
+        if (!email || !email.includes('@') || !companyId) continue;
+        const co = companies.get(companyId);
+        out.knownEmails.push({ email, hubspotCompanyId: companyId, finess: co?.finess ?? null, siret: co?.siret ?? null, firstName: ct.properties.firstname ?? null, lastName: ct.properties.lastname ?? null, hubspotContactId: ct.id });
+      }
+      out.notes.push(`${out.knownEmails.length} contacts HubSpot rattachés à une entreprise (emails connus).`);
+    } catch (e) {
+      if (e instanceof ConnectorHttpError && e.status === 403) out.notes.push('Contacts non lus : ajoutez le droit « crm.objects.contacts.read » à la clé de service HubSpot pour rattacher les simulations par email.');
+      else throw e;
+    }
     return out;
   },
 };

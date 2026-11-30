@@ -2,13 +2,12 @@ import { and, desc, eq, gte, inArray, isNull, ne, not, sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import {
+  acceptIdentityMatch,
   activeSuppression,
   compileCondition,
-  contacts,
   recomputeScores,
   getActiveConfig,
   identityMatches,
-  meetings,
   organizations,
   pushBatches,
   runSuppressionRule,
@@ -155,34 +154,18 @@ export const extraRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app, { en
         const [o] = await app.db.select({ id: organizations.id }).from(organizations).where(and(eq(organizations.id, orgId), isNull(organizations.deletedAt)));
         if (!o) return reply.code(404).send({ error: 'org', message: 'Officine introuvable.' });
       }
-      const [after] = await app.db
-        .update(identityMatches)
-        .set({ status: req.body.decision, candidateOrgId: orgId ?? null, decidedBy: req.user!.id, decidedAt: new Date(), note: req.body.note ?? null })
-        .where(eq(identityMatches.id, m.id))
-        .returning();
-      // Accepting releases the pending signal and remembers the email as a contact, so the next occurrences match on their own.
       let signalCreated = false;
       if (req.body.decision === 'accepted' && orgId) {
-        const data = (m.externalData ?? {}) as Record<string, string | null>;
-        if (data.signal) {
-          const p = JSON.parse(data.signal) as { typeKey: string; occurredAt: string; evidence: Record<string, unknown>; dedupKey: string; confidence?: number };
-          const r = await app.db
-            .insert(signals)
-            .values({ organizationId: orgId, signalTypeKey: p.typeKey, occurredAt: new Date(p.occurredAt), source: m.source, evidence: p.evidence, confidence: p.confidence ?? 1, dedupKey: p.dedupKey })
-            .onConflictDoNothing()
-            .returning({ id: signals.id });
-          signalCreated = r.length > 0;
-        }
-        const email = data.email?.toLowerCase();
-        if (email) {
-          const [known] = await app.db.select({ id: contacts.id }).from(contacts).where(and(eq(contacts.organizationId, orgId), sql`lower(${contacts.email}) = ${email}`));
-          if (!known) await app.db.insert(contacts).values({ organizationId: orgId, email, emailStatus: 'unknown', role: 'autre', isDecisionMaker: false });
-          // Blacklist entries (simulator sequence, RDV…) and Calendly bookings known only by this email now follow the pharmacy.
-          await app.db.update(suppressionEntries).set({ organizationId: orgId }).where(and(isNull(suppressionEntries.organizationId), sql`lower(${suppressionEntries.email}) = ${email}`));
-          await app.db.update(meetings).set({ organizationId: orgId }).where(and(isNull(meetings.organizationId), sql`lower(${meetings.inviteeEmail}) = ${email}`));
-        }
+        // Same path as the automatic matching: releases the pending signal, remembers the email, attaches entries.
+        signalCreated = (await acceptIdentityMatch(app.db, m, orgId, { decidedBy: req.user!.id, note: req.body.note ?? null })).signalCreated;
         if (signalCreated) await recomputeScores(app.db, new Date(), [orgId]);
+      } else {
+        await app.db
+          .update(identityMatches)
+          .set({ status: req.body.decision, candidateOrgId: orgId ?? null, decidedBy: req.user!.id, decidedAt: new Date(), note: req.body.note ?? null })
+          .where(eq(identityMatches.id, m.id));
       }
+      const [after] = await app.db.select().from(identityMatches).where(eq(identityMatches.id, m.id));
       await app.audit(req, `identity.${req.body.decision}`, 'identity_match', m.id, m, { ...after, signalCreated });
       return { ...after, signalCreated };
     },

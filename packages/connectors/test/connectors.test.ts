@@ -84,6 +84,8 @@ describe('HubSpot adapter (mocked API)', () => {
       });
     }
     if (u.includes('/objects/deals')) return jsonResponse({ results: [{ id: 'd1', properties: { dealstage: 's3' }, associations: { companies: { results: [{ id: 'c3' }] } } }] });
+    if (u.includes('/objects/contacts'))
+      return jsonResponse({ results: [{ id: 'p1', properties: { email: 'Titulaire@Pharma.test', firstname: 'Claire', lastname: 'R', associatedcompanyid: 'c1' } }, { id: 'p2', properties: { email: 'solo@x.test', associatedcompanyid: null } }] });
     return new Response('', { status: 404 });
   }) as typeof fetch;
 
@@ -106,6 +108,17 @@ describe('HubSpot adapter (mocked API)', () => {
     expect(byList.ex_clients?.[0]?.siret).toBe('98765432100022');
     expect(byList.en_cours_commercial?.[0]).toMatchObject({ hubspotCompanyId: 'c3', finess: '690000003' });
     expect(out.ownedLists.sort()).toEqual(['clients_actifs', 'en_cours_commercial', 'ex_clients']);
+    // Contacts with a company become known emails (lower-cased); without a company they are skipped.
+    expect(out.knownEmails).toEqual([{ email: 'titulaire@pharma.test', hubspotCompanyId: 'c1', finess: '690000001', siret: '12345678900011', firstName: 'Claire', lastName: 'R', hubspotContactId: 'p1' }]);
+  });
+
+  it('skips contacts with a clear note when the contacts scope is missing', async () => {
+    const h = await adapterFor('hubspot')!.health({ secrets: { token: 't' }, config: {}, fetch: fetchMock });
+    const config = withDefaultMappings({ finessProperty: 'finess_geographique', siretProperty: 'siret', lifecycle: [], dealStages: [] }, h.discovered as never);
+    const f = (async (url: string | URL, init?: RequestInit) => (String(url).includes('/objects/contacts') ? new Response('', { status: 403 }) : fetchMock(url, init))) as typeof fetch;
+    const out = await adapterFor('hubspot')!.run({ secrets: { token: 't' }, config, fetch: f });
+    expect(out.suppressions.length).toBeGreaterThan(0);
+    expect(out.notes.join(' ')).toContain('crm.objects.contacts.read');
   });
 
   it('reports a refused token clearly', async () => {
@@ -279,6 +292,8 @@ describe('lemlist', () => {
     expect(by('en_sequence')[0]!.finess).toBe('690012345');
     expect(by('pas_interesse').map((s) => [s.email, s.ttlDays])).toEqual([['no@x.test', 180], ['old@x.test', 180]]);
     expect(by('bounce').map((s) => s.email)).toEqual(['bad@x.test']);
+    // Leads with an email AND a FINESS become known emails (to match simulator submissions by email).
+    expect(out.knownEmails?.map((k) => [k.email, k.finess])).toEqual([['lead@x.test', '690012345'], ['no@x.test', '130000001']]);
     expect(out.suppressions.filter((s) => s.listKey === 'optout').map((s) => s.email)).toEqual(['out@x.test']);
     expect(out.ownedLists).toEqual(['en_sequence']);
   });

@@ -9,6 +9,7 @@ import { runEnabledRules } from './rules-service.js';
 import { connectors, contacts, credentials, fieldProvenance, identityMatches, lists, meetings, organizations, signals, suppressionEntries, suppressionLists, syncRuns } from './schema.js';
 import { closeSimulatorSequences, rebuildMeetingFreeze } from './inbound-service.js';
 import { runEnabledScenarios } from './scenario-service.js';
+import { autoResolvePendingMatches, emailDomain, emailOwners } from './identity-service.js';
 import { refreshPartnerProximity } from './proximity-service.js';
 
 /**
@@ -150,13 +151,13 @@ export async function applySyncOutput(db: Db, source: string, out: SyncOutput, n
   }
 
   // 2. Resolve identifiers → organization ids (FINESS → SIRET → SIREN → HubSpot id), ADR 0002 order.
-  const idFacts: Array<{ finess?: string | null; siret?: string | null }> = [...out.suppressions, ...out.links, ...out.signals, ...out.contacts, ...(out.orgFacts ?? [])];
+  const idFacts: Array<{ finess?: string | null; siret?: string | null }> = [...out.suppressions, ...out.links, ...out.signals, ...out.contacts, ...(out.orgFacts ?? []), ...(out.knownEmails ?? [])];
   const finessSet = [...new Set(idFacts.map((f) => f.finess).filter(Boolean) as string[])];
   const siretSet = [...new Set(idFacts.map((f) => f.siret).filter(Boolean) as string[])];
   const meetingFacts = out.meetings ?? [];
   const emailSet = [...new Set([...out.suppressions, ...out.signals, ...meetingFacts].map((f) => f.email?.toLowerCase()).filter(Boolean) as string[])];
   const phoneSet = [...new Set([...out.suppressions, ...out.signals, ...meetingFacts].map((f) => phoneKey(f.phone)).filter(Boolean) as string[])];
-  const hsSet = [...new Set(out.suppressions.map((f) => f.hubspotCompanyId).filter(Boolean) as string[])];
+  const hsSet = [...new Set([...out.suppressions, ...(out.knownEmails ?? [])].map((f) => f.hubspotCompanyId).filter(Boolean) as string[])];
   const byFiness = new Map<string, string>();
   const bySiret = new Map<string, string>();
   const bySiren = new Map<string, string>();
@@ -202,13 +203,48 @@ export async function applySyncOutput(db: Db, source: string, out: SyncOutput, n
     ];
     for (const r of rows) byPhone.set(r.k, byPhone.has(r.k) && byPhone.get(r.k) !== r.id ? null : r.id);
   }
+  // Domain → organization (ADR 0002, step 5): only a domain that belongs to a single pharmacy, never a webmail.
+  const byDomain = (await emailOwners(db, emailSet)).byDomain;
   const resolve = (f: { finess?: string | null; siret?: string | null; hubspotCompanyId?: string | null; email?: string | null; phone?: string | null }): string | null =>
     (f.finess && byFiness.get(f.finess)) ||
     (f.siret && (f.siret.length === 14 ? bySiret.get(f.siret) : bySiren.get(f.siret))) ||
     (f.hubspotCompanyId && byHs.get(f.hubspotCompanyId)) ||
     (f.email && byEmail.get(f.email.toLowerCase())) ||
     (phoneKey(f.phone) && byPhone.get(phoneKey(f.phone)!)) ||
+    (f.email && byDomain.get(emailDomain(f.email) ?? '')) ||
     null;
+
+  // 2-. Known emails (HubSpot contacts with a company, lemlist leads with a FINESS) → non decision-maker contacts.
+  //     Matched by the pharmacy identifiers only (never by the email itself), then usable to match emails below.
+  if (out.knownEmails?.length) {
+    const wanted = new Map<string, { orgId: string; k: (typeof out.knownEmails)[number] }>();
+    for (const k of out.knownEmails) {
+      const orgId = resolve({ finess: k.finess, siret: k.siret, hubspotCompanyId: k.hubspotCompanyId });
+      if (orgId) wanted.set(`${orgId}|${k.email.toLowerCase()}`, { orgId, k });
+    }
+    const emails = [...new Set([...wanted.values()].map((w) => w.k.email.toLowerCase()))];
+    const existing = new Set<string>();
+    for (const part of chunk(emails, 2000)) {
+      for (const r of await db.select({ o: contacts.organizationId, e: contacts.email }).from(contacts).where(and(inArray(sql`lower(${contacts.email})`, part), isNull(contacts.deletedAt))))
+        if (r.e) existing.add(`${r.o}|${r.e.toLowerCase()}`);
+    }
+    const rows = [...wanted.entries()]
+      .filter(([key]) => !existing.has(key))
+      .map(([, { orgId, k }]) => ({
+        organizationId: orgId,
+        email: k.email.toLowerCase(),
+        firstName: k.firstName ?? null,
+        lastName: k.lastName ?? null,
+        hubspotContactId: k.hubspotContactId ?? null,
+        lemlistLeadId: k.lemlistLeadId ?? null,
+        role: 'autre' as const,
+        emailStatus: 'unknown' as const,
+        isDecisionMaker: false,
+      }));
+    for (const part of chunk(rows, 1000)) await db.insert(contacts).values(part);
+    for (const w of wanted.values()) if (!byEmail.has(w.k.email.toLowerCase())) byEmail.set(w.k.email.toLowerCase(), w.orgId);
+    stats.contactsCreated += rows.length;
+  }
 
   // 2a. Meetings (Calendly) — upsert by booking id; a previously reviewed attachment is kept if nothing matches now.
   for (const m of meetingFacts) {
@@ -501,6 +537,8 @@ export async function runConnectorSync(db: Db, key: string, opts: { masterKey: s
     // nothing skips this heavy part: the next regular cycle does it anyway.
     const changed = stats.meetingsUpserted + stats.signalsCreated + stats.suppressionsAdded + stats.removed + stats.organizationsCreated + stats.organizationsUpdated + stats.contactsCreated > 0;
     if (changed || key !== 'calendly') {
+      const auto = await autoResolvePendingMatches(db);
+      if (auto.byEmail + auto.byDomain) out.notes.push(`Revue d’identité : ${auto.byEmail + auto.byDomain} rattachement(s) automatique(s) (${auto.byEmail} par email connu, ${auto.byDomain} par domaine).`);
       await runEnabledRules(db);
       const prox = await refreshPartnerProximity(db);
       if (prox.signalsCreated) out.notes.push(`Partenaires proches : ${prox.signalsCreated} nouveau(x) signal(aux).`);

@@ -3,11 +3,12 @@
  * The pg-boss scheduler (4 h cycle, connectors) arrives in phase 2; these commands are what its jobs will call.
  */
 import { sql } from 'drizzle-orm';
-import { createDb, recomputeScores, refreshPartnerProximity, scores } from '@pg/db';
+import { autoResolvePendingMatches, createDb, pendingMatchCount, recomputeScores, refreshPartnerProximity, scores } from '@pg/db';
 
 const COMMANDS: Record<string, string> = {
   'score:recompute': 'Recalcule le score de toutes les officines avec la configuration active.',
   'score:snapshot': 'Écrit l’instantané quotidien des scores dans score_history.',
+  'identity:auto': 'Rattache automatiquement la revue d’identité (emails connus, domaines propres à une officine), puis recalcule les scores.',
   'network:refresh': 'Recalcule les partenaires à proximité (et leurs signaux), puis les scores. Tourne aussi à chaque cycle de synchro.',
   help: 'Affiche cette aide.',
 };
@@ -29,6 +30,12 @@ try {
         on conflict (organization_id, day) do update set fit = excluded.fit, intent = excluded.intent,
           total = excluded.total, temperature = excluded.temperature, config_version = excluded.config_version`);
       console.log(`Instantané écrit (${res.rowCount ?? 0} lignes).`);
+      break;
+    }
+    case 'identity:auto': {
+      const r = await autoResolvePendingMatches(db);
+      if (r.orgIds.length) await recomputeScores(db);
+      console.log(`${r.checked} en attente examinés : ${r.byEmail} rattachés par email connu, ${r.byDomain} par domaine. Restent ${await pendingMatchCount(db)} à revoir.`);
       break;
     }
     case 'network:refresh': {

@@ -107,6 +107,21 @@ export interface OrgFact {
   managersChangedAt?: string | null;
 }
 
+/**
+ * An email known to belong to a pharmacy (CRM contact attached to a company, lemlist lead with a FINESS). Stored as a
+ * non decision-maker contact, so that simulator / form submissions carrying only an email match on their own.
+ */
+export interface KnownEmail {
+  email: string;
+  finess?: string | null;
+  siret?: string | null;
+  hubspotCompanyId?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  hubspotContactId?: string | null;
+  lemlistLeadId?: string | null;
+}
+
 export interface SyncOutput {
   organizations: OrgUpsert[];
   contacts: ContactUpsert[];
@@ -121,6 +136,8 @@ export interface SyncOutput {
   meetingFreezeDays?: number;
   /** Reference facts on organizations (pharmacist count, revenue, registry managers). */
   orgFacts?: OrgFact[];
+  /** Emails known to belong to a pharmacy (stored as non decision-maker contacts). */
+  knownEmails?: KnownEmail[];
   read: number;
   notes: string[];
 }

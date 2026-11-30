@@ -59,7 +59,7 @@ export const CONNECTOR_CATALOG: readonly ConnectorCatalogEntry[] = [
     availability: 'available',
     description: 'Lecture des entreprises (FINESS, SIRET, cycle de vie) et des transactions pour tenir à jour les blacklists clients, ex-clients et « en cours ».',
     feeds: ['Blacklist « Clients actifs »', 'Blacklist « Anciens clients »', 'Blacklist « En cours commercial »', 'Lien officine ↔ fiche HubSpot'],
-    scopes: ['crm.objects.companies.read', 'crm.objects.deals.read', 'crm.schemas.companies.read'],
+    scopes: ['crm.objects.companies.read', 'crm.objects.deals.read', 'crm.schemas.companies.read', 'crm.objects.contacts.read (emails connus : rattache les simulations)'],
     docsUrl: 'https://developers.hubspot.com/docs/api-reference/crm-companies-v3/guide',
     fields: [{ key: 'token', label: 'Clé de service HubSpot', type: 'secret', required: true, help: 'HubSpot → Paramètres → Intégrations → Clés de service → Créer : ajoutez uniquement les scopes de lecture listés ci-dessous (les applications privées héritées ne sont plus créables).' }],
     defaultCron: '0 */4 * * *',

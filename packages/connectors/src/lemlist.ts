@@ -1,6 +1,6 @@
 import { lemlistConfigSchema } from '@pg/shared';
 import { ConnectorHttpError, readJson } from './http.js';
-import { emptyOutput, type ConnectorAdapter, type ConnectorContext } from './types.js';
+import { emptyOutput, type ConnectorAdapter, type ConnectorContext, type KnownEmail } from './types.js';
 
 /**
  * lemlist API — READ side (docs/SOURCES.md §lemlist, developer.lemlist.com).
@@ -61,6 +61,7 @@ export const lemlistAdapter: ConnectorAdapter = {
       const bounced = lower(cfg.bouncedStates);
       const all = (await listLemlistCampaigns(key(ctx), ctx.fetch)).filter((c) => !['draft', 'archived'].includes(c.status));
       let inSeq = 0, notInt = 0, bounce = 0;
+      const known = new Map<string, KnownEmail>();
       for (const c of all) {
         const live = ['running', 'paused'].includes(c.status);
         const res = await readJson<unknown>(`${LEMLIST_BASE}/v2/campaigns/${encodeURIComponent(c.id)}/export/leads?state=all&format=json`, { headers, fetchImpl: ctx.fetch, signal: ctx.signal });
@@ -72,6 +73,10 @@ export const lemlistAdapter: ConnectorAdapter = {
           const finess = /^[0-9AB]{9}$/.test(rawFiness) ? rawFiness : null;
           const state = String(l.state ?? l.status ?? '').toLowerCase();
           if (!email && !finess) continue;
+          if (email && finess) {
+            const id = typeof l._id === 'string' ? l._id : null;
+            known.set(email, { email, finess, firstName: typeof l.firstName === 'string' ? l.firstName : null, lastName: typeof l.lastName === 'string' ? l.lastName : null, lemlistLeadId: id });
+          }
           if (live && !notInSeq.has(state) && email) {
             inSeq += 1;
             out.suppressions.push({ listKey: 'en_sequence', email, finess, reason: `En séquence lemlist : « ${c.name} »`, externalRef: `lemlist:${c.id}:${email}` });
@@ -88,7 +93,8 @@ export const lemlistAdapter: ConnectorAdapter = {
         await pause(250);
       }
       out.ownedLists.push('en_sequence');
-      out.notes.push(`${all.length} campagne(s) lue(s) : ${inSeq} lead(s) en séquence, ${notInt} « pas intéressé », ${bounce} email(s) en échec.`);
+      out.knownEmails = [...known.values()];
+      out.notes.push(`${all.length} campagne(s) lue(s) : ${known.size} email(s) avec FINESS, ${inSeq} lead(s) en séquence, ${notInt} « pas intéressé », ${bounce} email(s) en échec.`);
     }
 
     // 2. Unsubscribed emails → optout (additive, never removed by a sync).

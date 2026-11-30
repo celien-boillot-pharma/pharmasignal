@@ -45,6 +45,7 @@ Connexion : `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`, à lire dans votre fichi
 | `pnpm cli score:recompute` | recalcule tous les scores avec la configuration active |
 | `pnpm cli score:snapshot` | écrit l'instantané quotidien dans `score_history` |
 | `pnpm db:demo hide` / `restore` / `status` | masque (réversible) ou restaure les 600 officines de démo ; les tests e2e en ont besoin |
+| `pnpm cli identity:auto` | rattache automatiquement la revue d'identité (emails connus, domaines propres à une officine) |
 | `pnpm cli network:refresh` | recalcule les partenaires à proximité, leurs signaux, puis les scores (tourne aussi à chaque cycle) |
 | `pnpm --filter @pg/db db:generate` | génère une migration après modification de `packages/db/src/schema.ts` |
 
