@@ -49,25 +49,46 @@ export const lemlistAdapter: ConnectorAdapter = {
     const out = emptyOutput();
     const headers = lemlistAuth(key(ctx));
 
-    // 1. Leads currently in a sequence → `en_sequence` (owned: a lead that finished leaves the list).
+    // 1. Leads, campaign by campaign. lemlist only gives the LAST event of each lead (`state`), not a status:
+    //    - running / paused campaign → « en séquence » (owned list: a lead whose campaign ends leaves it),
+    //      unless the lead bounced or unsubscribed;
+    //    - any campaign → « pas intéressé » (6 months) and « email invalide ».
+    // Leads carry a FINESS custom field on this account: it is passed along so matching does not rely on the email.
     if (cfg.syncSequences) {
-      const active = new Set(cfg.activeLeadStates.map((s) => s.toLowerCase()));
-      const campaigns = (await listLemlistCampaigns(key(ctx), ctx.fetch)).filter((c) => ['running', 'paused'].includes(c.status));
-      for (const c of campaigns) {
+      const lower = (a: string[]) => new Set(a.map((x) => x.toLowerCase()));
+      const notInSeq = lower(cfg.notInSequenceStates);
+      const notInterested = lower(cfg.notInterestedStates);
+      const bounced = lower(cfg.bouncedStates);
+      const all = (await listLemlistCampaigns(key(ctx), ctx.fetch)).filter((c) => !['draft', 'archived'].includes(c.status));
+      let inSeq = 0, notInt = 0, bounce = 0;
+      for (const c of all) {
+        const live = ['running', 'paused'].includes(c.status);
         const res = await readJson<unknown>(`${LEMLIST_BASE}/v2/campaigns/${encodeURIComponent(c.id)}/export/leads?state=all&format=json`, { headers, fetchImpl: ctx.fetch, signal: ctx.signal });
         const leads = (Array.isArray(res) ? res : ((res as { leads?: unknown[] }).leads ?? [])) as Array<Record<string, unknown>>;
         for (const l of leads) {
           out.read += 1;
-          const email = typeof l.email === 'string' ? l.email.toLowerCase() : null;
+          const email = typeof l.email === 'string' && l.email.includes('@') ? l.email.trim().toLowerCase() : null;
+          const rawFiness = String(l.FINESS ?? l.finess ?? '').replace(/\s/g, '').toUpperCase();
+          const finess = /^[0-9AB]{9}$/.test(rawFiness) ? rawFiness : null;
           const state = String(l.state ?? l.status ?? '').toLowerCase();
-          if (email && active.has(state)) {
-            out.suppressions.push({ listKey: 'en_sequence', email, reason: `En séquence lemlist : « ${c.name} » (${state})`, externalRef: `lemlist:${c.id}:${email}` });
+          if (!email && !finess) continue;
+          if (live && !notInSeq.has(state) && email) {
+            inSeq += 1;
+            out.suppressions.push({ listKey: 'en_sequence', email, finess, reason: `En séquence lemlist : « ${c.name} »`, externalRef: `lemlist:${c.id}:${email}` });
+          }
+          if (notInterested.has(state)) {
+            notInt += 1;
+            out.suppressions.push({ listKey: 'pas_interesse', email, finess, reason: `Pas intéressé (lemlist, « ${c.name} »)`, externalRef: `lemlist:notint:${c.id}:${email ?? finess}`, ttlDays: 180 });
+          }
+          if (bounced.has(state) && email) {
+            bounce += 1;
+            out.suppressions.push({ listKey: 'bounce', email, reason: `Email en échec (lemlist, « ${c.name} »)`, externalRef: `lemlist:bounce:${email}` });
           }
         }
         await pause(250);
       }
       out.ownedLists.push('en_sequence');
-      out.notes.push(`${campaigns.length} campagne(s) en cours lue(s).`);
+      out.notes.push(`${all.length} campagne(s) lue(s) : ${inSeq} lead(s) en séquence, ${notInt} « pas intéressé », ${bounce} email(s) en échec.`);
     }
 
     // 2. Unsubscribed emails → optout (additive, never removed by a sync).
@@ -89,7 +110,6 @@ export const lemlistAdapter: ConnectorAdapter = {
       await pause(250);
     }
     out.notes.push(`${unsub} email(s) désinscrit(s).`);
-    out.notes.push('Format de l’export des leads et des désinscriptions à confirmer sur un vrai compte (docs/SOURCES.md, À VÉRIFIER).');
     return out;
   },
 };

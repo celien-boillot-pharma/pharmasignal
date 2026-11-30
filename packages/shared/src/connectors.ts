@@ -158,7 +158,18 @@ export const CONNECTOR_CATALOG: readonly ConnectorCatalogEntry[] = [
     fields: [],
     defaultCron: '30 5 * * *',
   },
-  { key: 'bodacc', label: 'BODACC', category: 'public', availability: 'planned', description: 'Cessions, dépôts des comptes, procédures collectives.', feeds: ['Signaux légaux'], scopes: ['Aucun compte'], docsUrl: 'https://bodacc-datadila.opendatasoft.com/', fields: [], defaultCron: '0 8 * * *' },
+  {
+    key: 'bodacc',
+    label: 'BODACC',
+    category: 'public',
+    availability: 'available',
+    description: 'Annonces légales des pharmacies (bodacc.fr / DILA, Licence Ouverte) : cessions de fonds et procédures collectives, rattachées par SIREN. Premier passage : 90 jours d’historique.',
+    feeds: ['Signal « Cession de fonds (BODACC) » (nouveau titulaire)', 'Signal « Redressement judiciaire »', 'Blacklist « Procédure collective »'],
+    scopes: ['Aucun compte : données publiques'],
+    docsUrl: 'https://bodacc-datadila.opendatasoft.com/explore/dataset/annonces-commerciales/',
+    fields: [],
+    defaultCron: '0 8 * * *',
+  },
   { key: 'recherche_entreprises', label: 'Recherche d’entreprises', category: 'public', availability: 'planned', description: 'SIREN/SIRET, état administratif, dirigeants.', feeds: ['Complétion SIRET'], scopes: ['Aucun compte'], docsUrl: 'https://recherche-entreprises.api.gouv.fr/docs/', fields: [], defaultCron: '0 6 * * *' },
 ];
 
@@ -225,7 +236,14 @@ export type BrevoConfig = z.infer<typeof brevoConfigSchema>;
 
 export const lemlistConfigSchema = z.object({
   /** Campaign states whose leads are « en séquence » (frozen for any other outbound). */
-  activeLeadStates: z.array(z.string()).default(['imported', 'scanned', 'contacted', 'hooked', 'attracted', 'warmed', 'paused']),
+  /**
+   * lemlist lead `state` = last event (verified on the real account, 2026-11-30): emailsSent, emailsOpened,
+   * emailsReplied, emailsInterested, linkedinInviteDone, linkedinInterested, linkedinNotInterested, emailsBounced…
+   * Every lead of a running or paused campaign is « en séquence », except these states (they left the sequence).
+   */
+  notInSequenceStates: z.array(z.string()).default(['emailsBounced', 'emailsFailed', 'entityUnsubscribed', 'emailsUnsubscribed']),
+  notInterestedStates: z.array(z.string()).default(['emailsNotInterested', 'linkedinNotInterested']),
+  bouncedStates: z.array(z.string()).default(['emailsBounced']),
   syncSequences: z.boolean().default(true),
 });
 export type LemlistConfig = z.infer<typeof lemlistConfigSchema>;

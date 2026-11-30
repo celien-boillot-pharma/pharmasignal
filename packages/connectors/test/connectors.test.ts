@@ -253,14 +253,27 @@ describe('lemlist', () => {
     const f = (async (url: string | URL, init?: RequestInit) => {
       seen.push(String((init?.headers as Record<string, string>).authorization));
       const u = String(url);
-      if (u.includes('/campaigns?version=v2')) return jsonResponse([{ _id: 'cam1', name: 'Nouveaux titulaires', status: 'running' }, { _id: 'cam2', name: 'Old', status: 'ended' }]);
-      if (u.includes('/export/leads')) return jsonResponse([{ email: 'Lead@x.test', state: 'contacted' }, { email: 'done@x.test', state: 'done' }]);
+      if (u.includes('/campaigns?version=v2')) return jsonResponse([{ _id: 'cam1', name: 'Nouveaux titulaires', status: 'running' }, { _id: 'cam2', name: 'Old', status: 'ended' }, { _id: 'cam3', name: 'Brouillon', status: 'draft' }]);
+      // Real lemlist states (last event of each lead), verified on the account on 2026-11-30.
+      if (u.includes('/cam1/export/leads'))
+        return jsonResponse([
+          { email: 'Lead@x.test', state: 'emailsOpened', FINESS: '690 012 345' },
+          { email: 'li@x.test', state: 'linkedinInviteDone' },
+          { email: 'bad@x.test', state: 'emailsBounced' },
+          { email: 'no@x.test', state: 'linkedinNotInterested', FINESS: '130000001' },
+        ]);
+      if (u.includes('/cam2/export/leads')) return jsonResponse([{ email: 'old@x.test', state: 'emailsNotInterested' }, { email: 'fin@x.test', state: 'emailsSent' }]);
+      if (u.includes('/cam3/')) throw new Error('drafts must not be read');
       if (u.includes('/unsubscribes/variables')) return jsonResponse([{ value: 'out@x.test' }, { value: 'domaine.fr' }]);
       return new Response('', { status: 404 });
     }) as typeof fetch;
     const out = await adapterFor('lemlist')!.run({ secrets: { apiKey: 'KEY' }, config: {}, fetch: f });
     expect(seen[0]).toBe(`Basic ${Buffer.from(':KEY').toString('base64')}`);
-    expect(out.suppressions.filter((s) => s.listKey === 'en_sequence').map((s) => s.email)).toEqual(['lead@x.test']);
+    const by = (k: string) => out.suppressions.filter((s) => s.listKey === k);
+    expect(by('en_sequence').map((s) => s.email)).toEqual(['lead@x.test', 'li@x.test', 'no@x.test']); // ended campaign: not frozen
+    expect(by('en_sequence')[0]!.finess).toBe('690012345');
+    expect(by('pas_interesse').map((s) => [s.email, s.ttlDays])).toEqual([['no@x.test', 180], ['old@x.test', 180]]);
+    expect(by('bounce').map((s) => s.email)).toEqual(['bad@x.test']);
     expect(out.suppressions.filter((s) => s.listKey === 'optout').map((s) => s.email)).toEqual(['out@x.test']);
     expect(out.ownedLists).toEqual(['en_sequence']);
   });
@@ -407,5 +420,57 @@ describe('Claude enrichment agent (mocked Messages API)', () => {
     expect(claudeCostUsd('claude-haiku-5-5', 200_000, 0, 0)).toBeCloseTo(0.1, 6); // > 100k: 0.50 USD/MTok tier
     expect(claudeCostUsd('claude-sonnet-5-5', 0, 1_000_000, 0)).toBeCloseTo(10);
     expect(claudeCostUsd('claude-haiku-5-5', 0, 0, 3)).toBeCloseTo(0.03);
+  });
+});
+
+import { bodaccUrl, collectiveKind, mapBodaccRecord, salePrice, type BodaccRecord } from '../src/bodacc.js';
+
+describe('BODACC (shape verified on real announcements, 2026-11-30)', () => {
+  const vente: BodaccRecord = {
+    id: 'A20260229608', dateparution: '2026-11-27', familleavis: 'vente', typeavis: 'annonce',
+    registre: ['131779928', '131 779 928', '495195497', '495 195 497'], cp: '35800', ville: 'Dinard', commercant: 'SELARL PHARMACIE TEST',
+    listeetablissements: JSON.stringify({ etablissement: { origineFonds: 'siège et établissement principal acquis par achat au prix stipulé de 450000.00 euros', activite: "exercice de la profession de pharmacien d'officine." } }),
+    url_complete: 'https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:A20260229608',
+  };
+  const jug = (nature: string): BodaccRecord => ({ id: `B${nature.length}`, dateparution: '2026-11-25', familleavis: 'collective', typeavis: 'annonce', registre: ['451900815', '451 900 815'], jugement: JSON.stringify({ nature }) });
+
+  it('turns a sale into one « cession » signal per SIREN cited, with date, price and link, without any name', () => {
+    const m = mapBodaccRecord(vente);
+    expect(m.signals.map((s) => s.siret)).toEqual(['131779928', '495195497']);
+    expect(m.signals[0]).toMatchObject({ typeKey: 'ownership_change_bodacc', occurredAt: '2026-11-27T00:00:00Z', dedupKey: 'bodacc:A20260229608:131779928', reviewIfUnmatched: false });
+    expect(m.signals[0]!.evidence.excerpt).toBe('Cession du fonds de commerce publiée au BODACC le 27/11/2026 (prix stipulé : 450 000 €)');
+    expect(JSON.stringify(m)).not.toContain('SELARL');
+    expect(salePrice({ ...vente, listeetablissements: null })).toBeNull();
+  });
+
+  it('keeps only the judgments that change the situation', () => {
+    expect(collectiveKind(jug("Jugement d'ouverture de liquidation judiciaire"))).toBe('liquidation');
+    expect(collectiveKind(jug('Jugement de conversion en liquidation judiciaire'))).toBe('liquidation');
+    expect(collectiveKind(jug("Jugement de clôture pour insuffisance d'actif"))).toBe(null); // no « liquidation » word: ignored
+    expect(collectiveKind(jug("Jugement d'ouverture d'une procédure de redressement judiciaire"))).toBe('redressement');
+    expect(collectiveKind(jug('Jugement prononçant la résolution du plan de sauvegarde et le redressement judiciaire'))).toBe('redressement');
+    expect(collectiveKind(jug("Dépôt de l'état des créances"))).toBe(null);
+    const liq = mapBodaccRecord(jug("Jugement d'ouverture de liquidation judiciaire"));
+    expect(liq.signals).toEqual([]);
+    expect(liq.suppressions).toEqual([expect.objectContaining({ listKey: 'procedure_collective', siret: '451900815', ttlDays: null })]);
+    const red = mapBodaccRecord(jug("Jugement d'ouverture d'une procédure de redressement judiciaire"));
+    expect(red.signals.map((s) => s.typeKey)).toEqual(['receivership']);
+    expect(red.suppressions[0]!.ttlDays).toBe(365);
+  });
+
+  it('ignores corrections and cancellations, and builds an anonymous incremental query', () => {
+    expect(mapBodaccRecord({ ...vente, typeavis: 'rectificatif' }).signals).toEqual([]);
+    const u = new URL(bodaccUrl('2026-09-01', 200)).searchParams;
+    expect(u.get('where')).toContain("dateparution >= date'2026-09-01'");
+    expect(u.get('offset')).toBe('200');
+  });
+
+  it('reads pages until the end and moves the cursor to the last publication date', async () => {
+    const page = (n: number, offset: number) => ({ total_count: 101, results: Array.from({ length: n }, (_, i) => ({ ...vente, id: `A${offset + i}`, dateparution: i === n - 1 ? '2026-11-28' : '2026-11-20' })) });
+    const f = (async (url: string | URL) => jsonResponse(String(url).includes('offset=0') ? page(100, 0) : page(1, 100))) as typeof fetch;
+    const out = await adapterFor('bodacc')!.run({ secrets: {}, config: {}, fetch: f, cursor: { lastDate: '2026-11-25' } });
+    expect(out.read).toBe(101);
+    expect(out.signals).toHaveLength(202);
+    expect(out.nextCursor).toEqual({ lastDate: '2026-11-28' });
   });
 });

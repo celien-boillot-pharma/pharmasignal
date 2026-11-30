@@ -50,6 +50,7 @@
 - HubSpot : plan et scope requis pour l'Events API (`e_visited_page`).
 - Brevo : événements des emails d'automation (séquence simulateur) et politique de retry des webhooks.
 - lemlist : taille maximale des variables, retries des webhooks, labels d'inbox via l'API.
+- ✅ Résolu (2026-11-30, vrai compte) : dans l'export des leads (`/v2/campaigns/{id}/export/leads?state=all&format=json`), `state` est le **dernier événement** du lead : `emailsSent`, `emailsOpened`, `emailsReplied`, `emailsInterested`, `emailsBounced`, `emailsFailed`, `entityUnsubscribed`, `linkedinInviteDone`, `linkedinInviteAccepted`, `linkedinReplied`, `linkedinInterested`, `linkedinNotInterested`. Ce n'est pas un statut de séquence : tout lead d'une campagne `running` ou `paused` est donc « en séquence », sauf bounce, échec ou désinscription. Les leads portent un champ personnalisé `FINESS`, utilisé pour le rapprochement.
 - Kaspr : référence de l'API et conditions d'accès.
 - France Travail : modalités de la demande d'accès.
 
@@ -391,6 +392,7 @@
      - Création / immatriculation d'un SIREN inconnu : candidat « nouvelle officine ou reprise », à valider par le texte de `activite` et l'adresse.
   4. **Repli si aucun SIREN connu** : filtre textuel (`pharmacie|officine|pharmacien` dans `listeetablissements.etablissement.activite` ou dans `commercant`), puis géocodage de l'adresse de l'établissement (BAN, voir plus bas) et rapprochement spatial et textuel avec l'officine la plus proche (même `citycode`, distance < 30 m). Le résultat est marqué « à confirmer ».
   5. **Typage des événements pour le scoring** : `vente` (cession, avec prix si présent), `collective` (redressement/liquidation selon `jugement.nature`), `conciliation`, `radiation`, `modification` (transfert, changement de gérant), `dpc` (simple signal d'activité ; à ne pas sur-pondérer).
+- **Implémenté (2026-11-30)** : `packages/connectors/src/bodacc.ts`. Requête plein texte « pharmacie » / « officine » sur les familles `vente` et `collective`, 90 jours d'historique au premier passage, puis curseur par `dateparution` avec 7 jours de recouvrement. Rattachement par SIREN (`registre`). Premier passage réel : 412 annonces, **210 cessions sur 199 officines**, 20 redressements, 39 officines en procédure collective. Limite connue : une procédure collective dont l'annonce ne contient ni « pharmacie » ni « officine » (par ex. « SELARL DUPONT ») n'est pas vue. Le contournement prévu, `registre IN (…)` par lots de SIREN connus, reste à faire.
 - **Recommandation d'usage dans le projet** : source n°1 pour les événements légaux (cessions, procédures). Utiliser l'API Opendatasoft `/exports` en job quotidien (lundi au samedi), avec jointure par SIREN. Garder les fichiers `.taz` DILA uniquement pour un rechargement historique massif (depuis 2008), si nécessaire. Afficher la mention de licence (bodacc.fr/DILA).
 
 ---
