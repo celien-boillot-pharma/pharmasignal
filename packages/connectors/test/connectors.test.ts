@@ -523,3 +523,50 @@ describe('Recherche d’entreprises (shape verified on real responses, 2026-11-3
     expect([q.get('activite_principale'), q.get('etat_administratif'), q.get('page'), q.get('include')]).toEqual(['47.73Z', 'A', '3', 'finances,dirigeants']);
   });
 });
+
+import { finishMcpOAuth, OAUTH_FIELDS, startMcpOAuth, type OAuthStore } from '../src/mcp-oauth.js';
+
+describe('MCP OAuth (discovery, dynamic registration, PKCE) — mirrors the real internal tool metadata', () => {
+  const RS = 'https://outil.test';
+  const AS = 'https://auth.test/auth/v1';
+  const memStore = (): OAuthStore & { data: Map<string, string> } => {
+    const data = new Map<string, string>();
+    return { data, get: async (f) => data.get(f) ?? null, set: async (f, v) => void (v === null ? data.delete(f) : data.set(f, v)) };
+  };
+  let registered: Record<string, unknown> | null = null;
+  let tokenBody: URLSearchParams | null = null;
+  const f = (async (url: string | URL, init?: RequestInit) => {
+    const u = String(url);
+    if (u === `${RS}/.well-known/oauth-protected-resource/mcp` || u === `${RS}/.well-known/oauth-protected-resource`)
+      return jsonResponse({ resource: `${RS}/mcp`, authorization_servers: [AS], bearer_methods_supported: ['header'] });
+    if (u.includes('/.well-known/oauth-authorization-server') || u.includes('/.well-known/openid-configuration'))
+      return jsonResponse({ issuer: AS, authorization_endpoint: `${AS}/oauth/authorize`, token_endpoint: `${AS}/oauth/token`, registration_endpoint: `${AS}/oauth/clients/register`, code_challenge_methods_supported: ['S256'], grant_types_supported: ['authorization_code', 'refresh_token'], response_types_supported: ['code'], token_endpoint_auth_methods_supported: ['none'] });
+    if (u === `${AS}/oauth/clients/register`) {
+      registered = JSON.parse(String(init?.body));
+      return jsonResponse({ client_id: 'cli_123', ...registered }, { status: 201 });
+    }
+    if (u === `${AS}/oauth/token`) {
+      tokenBody = new URLSearchParams(String(init?.body));
+      return jsonResponse({ access_token: 'at', refresh_token: 'rt', token_type: 'Bearer', expires_in: 3600 });
+    }
+    return new Response('', { status: 404 });
+  }) as typeof fetch;
+
+  it('registers the platform, returns the authorization URL, then exchanges the code with the PKCE verifier', async () => {
+    const store = memStore();
+    const redirect = 'http://localhost:3001/api/connectors/oauth/callback';
+    const r = await startMcpOAuth(`${RS}/mcp`, store, redirect, 'state-xyz', f);
+    expect('authorizeUrl' in r).toBe(true);
+    const a = new URL((r as { authorizeUrl: string }).authorizeUrl);
+    expect(a.origin + a.pathname).toBe(`${AS}/oauth/authorize`);
+    expect(Object.fromEntries(a.searchParams)).toMatchObject({ client_id: 'cli_123', response_type: 'code', code_challenge_method: 'S256', state: 'state-xyz', redirect_uri: redirect });
+    expect(registered).toMatchObject({ redirect_uris: [redirect], token_endpoint_auth_method: 'none' });
+    expect(store.data.get(OAUTH_FIELDS.verifier)).toBeTruthy();
+
+    await finishMcpOAuth(`${RS}/mcp`, store, redirect, 'the-code', f);
+    expect(tokenBody?.get('code')).toBe('the-code');
+    expect(tokenBody?.get('code_verifier')).toBeTruthy();
+    expect(JSON.parse(store.data.get(OAUTH_FIELDS.tokens)!)).toMatchObject({ access_token: 'at', refresh_token: 'rt' });
+    expect(store.data.has(OAUTH_FIELDS.verifier)).toBe(false); // single use
+  });
+});

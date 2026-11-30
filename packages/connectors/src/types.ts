@@ -156,6 +156,8 @@ export interface ConnectorContext {
   fetch?: typeof fetch;
   signal?: AbortSignal;
   log?: (msg: string) => void;
+  /** OAuth-capable servers (MCP authorization): encrypted store + callback URL. Absent = no OAuth. */
+  oauth?: { store: import('./mcp-oauth.js').OAuthStore; redirectUrl: string };
 }
 
 export interface HealthResult {

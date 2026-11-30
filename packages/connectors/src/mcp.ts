@@ -2,6 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { mcpConfigSchema } from '@pg/shared';
 import { getPath, normFiness, normSiret } from './http.js';
+import { StoredOAuthProvider } from './mcp-oauth.js';
 import { emptyOutput, type ConnectorAdapter, type ConnectorContext } from './types.js';
 
 /**
@@ -35,7 +36,9 @@ async function connect(ctx: ConnectorContext): Promise<Client> {
   const headers: Record<string, string> = {};
   if (ctx.secrets.token) headers.authorization = `Bearer ${ctx.secrets.token}`;
   const client = new Client({ name: 'pharmagreen-signals', version: '0.1.0' });
-  const transport = new StreamableHTTPClientTransport(new URL(cfg.url), { requestInit: { headers } });
+  // A pasted token wins; otherwise OAuth (the person authorized once in the browser; tokens refresh on their own).
+  const authProvider = !ctx.secrets.token && ctx.oauth ? new StoredOAuthProvider(ctx.oauth.store, ctx.oauth.redirectUrl) : undefined;
+  const transport = new StreamableHTTPClientTransport(new URL(cfg.url), { requestInit: { headers }, ...(authProvider ? { authProvider } : {}) });
   await client.connect(transport);
   return client;
 }
@@ -70,6 +73,8 @@ export const mcpAdapter: ConnectorAdapter = {
       const ro = tools.filter((t) => t.readOnly).length;
       return { ok: true, message: `Connecté : ${tools.length} outils exposés, dont ${ro} utilisables en lecture seule.`, discovered: { tools } };
     } catch (e) {
+      if ((e as Error).name === 'UnauthorizedError' || /unauthorized|401/i.test((e as Error).message))
+        return { ok: false, message: 'Autorisation requise : cliquez « Se connecter avec mon compte » pour autoriser l’accès (OAuth), ou collez un jeton.' };
       return { ok: false, message: `Connexion MCP impossible : ${(e as Error).message}` };
     }
   },

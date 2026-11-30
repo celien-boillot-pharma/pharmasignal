@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNotNull, isNull, like, or, sql } from 'drizzle-orm';
-import { adapterFor, type ConnectorContext, type OrgFact, type SyncOutput } from '@pg/connectors';
+import { adapterFor, type ConnectorContext, type OAuthStore, type OrgFact, type SyncOutput } from '@pg/connectors';
 import type { Db } from './index.js';
-import { decryptSecret } from './crypto.js';
+import { decryptSecret, encryptSecret } from './crypto.js';
 import { activeSuppression } from './dsl-compiler.js';
 import { recomputeScores } from './scoring-service.js';
 import { refreshList } from './lists-service.js';
@@ -33,7 +33,34 @@ export async function connectorContext(db: Db, key: string, masterKey: string): 
     const [main] = await db.select().from(credentials).where(eq(credentials.key, 'airtable:token'));
     if (main) secrets.token = decryptSecret(main, masterKey);
   }
-  return { label: row.label, secrets, config: row.config ?? {} };
+  // OAuth material (registered client, tokens, PKCE verifier) is not a « secret field » of the form: kept apart.
+  for (const k of Object.keys(secrets)) if (k.startsWith('oauth_')) delete secrets[k];
+  return { label: row.label, secrets, config: row.config ?? {}, oauth: { store: oauthStore(db, key, masterKey), redirectUrl: oauthRedirectUrl() } };
+}
+
+/** Where the authorization server sends the person back (must be reachable by their browser). */
+export const oauthRedirectUrl = (): string => `${(process.env.API_PUBLIC_URL ?? `http://localhost:${process.env.API_PORT ?? 3001}`).replace(/\/$/, '')}/api/connectors/oauth/callback`;
+
+/** Encrypted OAuth store in `credentials` (`<connector>:oauth_*`), same AES-256-GCM key as every other secret. */
+export function oauthStore(db: Db, key: string, masterKey: string): OAuthStore {
+  const full = (field: string) => `${key}:${field}`;
+  return {
+    async get(field) {
+      const [r] = await db.select().from(credentials).where(eq(credentials.key, full(field)));
+      return r ? decryptSecret(r, masterKey) : null;
+    },
+    async set(field, value) {
+      if (value === null) {
+        await db.delete(credentials).where(eq(credentials.key, full(field)));
+        return;
+      }
+      const enc = encryptSecret(value, masterKey, process.env.MASTER_KEY_ID ?? 'k1');
+      await db
+        .insert(credentials)
+        .values({ key: full(field), ...enc, last4: '····' })
+        .onConflictDoUpdate({ target: credentials.key, set: { ...enc, last4: '····', updatedAt: new Date() } });
+    },
+  };
 }
 
 /** Last 9 digits of a French phone number (« 06 12 34 56 78 », « +33 6 12… » → « 612345678 »). */

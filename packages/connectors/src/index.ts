@@ -11,6 +11,7 @@ import { bodaccAdapter } from './bodacc.js';
 import { rechercheEntreprisesAdapter } from './recherche-entreprises.js';
 export * from './recherche-entreprises.js';
 export * from './bodacc.js';
+export * from './mcp-oauth.js';
 import { webflowAdapter } from './webflow.js';
 import type { ConnectorAdapter } from './types.js';
 

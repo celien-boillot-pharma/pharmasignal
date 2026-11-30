@@ -24,6 +24,8 @@ interface Connector extends ConnectorView {
   lastTestAt: string | null;
   lastTestMessage: string | null;
   secrets: Record<string, { configured: boolean; last4?: string; updatedAt?: string }>;
+  /** MCP servers: authorized with the person's own account (OAuth), no token pasted. */
+  oauth: { connected: boolean } | null;
   lastRun: { status: string; startedAt: string; finishedAt: string | null; readCount: number; error: string | null } | null;
 }
 interface Run {
@@ -49,6 +51,18 @@ export function ConnectorsPage() {
   const [addMcp, setAddMcp] = useState(false);
   const [addAirtable, setAddAirtable] = useState(false);
   const [view, setView] = useState<'web' | 'list'>('web');
+  const toast = useToast();
+  // Back from an OAuth authorization (the API redirects here with the outcome).
+  useEffect(() => {
+    const p = new URLSearchParams(window.location.search);
+    const outcome = p.get('oauth');
+    if (!outcome) return;
+    if (outcome === 'ok') toast(`Autorisation accordée : ${p.get('message') ?? 'connexion vérifiée.'}`);
+    else toast(`Autorisation non aboutie : ${p.get('message') ?? 'erreur inconnue.'}`, 'error');
+    if (p.get('key')) setSelected(p.get('key'));
+    window.history.replaceState(null, '', window.location.pathname);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   if (q.error) return <ErrorState error={q.error} />;
   const list = q.data?.connectors ?? [];
   const current = list.find((c) => c.key === selected) ?? null;
@@ -258,6 +272,56 @@ function ConnectorSheet({ connector: c, onClose }: { connector: Connector; onClo
   );
 }
 
+/**
+ * « Se connecter avec mon compte » (OAuth, standard MCP): the platform registers itself with the tool's authorization
+ * server, the person approves in the browser, tokens are stored encrypted and refreshed on their own.
+ */
+function McpOAuth({ c, admin }: { c: Connector; admin: boolean }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const start = useMutation({
+    mutationFn: () => api<{ authorizeUrl?: string; authorized?: boolean; ok?: boolean; message?: string }>(`/api/connectors/${c.key}/oauth/start`, { method: 'POST' }),
+    onSuccess: (r) => {
+      if (r.authorizeUrl) window.location.assign(r.authorizeUrl);
+      else {
+        if (r.ok) toast('Déjà autorisé : connexion vérifiée.');
+        else toast(r.message ?? 'Autorisé, mais le test a échoué.', 'error');
+        qc.invalidateQueries({ queryKey: ['connectors'] });
+      }
+    },
+    onError: (e) => toast(e.message, 'error'),
+  });
+  const disconnect = useMutation({
+    mutationFn: () => api(`/api/connectors/${c.key}/oauth/disconnect`, { method: 'POST' }),
+    onSuccess: () => {
+      toast('Autorisation retirée de cet outil.');
+      qc.invalidateQueries({ queryKey: ['connectors'] });
+    },
+  });
+  const connected = !!c.oauth?.connected;
+  return (
+    <div className="rounded-md border border-border p-3 text-[13px]">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="flex items-center gap-1.5 font-medium">
+          <ShieldCheck size={14} className={connected ? 'text-brand' : 'text-muted'} />
+          {connected ? 'Autorisé avec votre compte (OAuth)' : 'Connexion avec votre compte (OAuth)'}
+        </span>
+        {admin && (
+          <div className="flex gap-2">
+            <Button size="sm" variant={connected ? 'ghost' : 'primary'} disabled={start.isPending} onClick={() => start.mutate()}>
+              {connected ? 'Ré-autoriser' : 'Se connecter avec mon compte'}
+            </Button>
+            {connected && <Button size="sm" variant="ghost" disabled={disconnect.isPending} onClick={() => disconnect.mutate()}>Déconnecter</Button>}
+          </div>
+        )}
+      </div>
+      <p className="mt-1 text-[11px] text-muted">
+        L’outil vous demande d’autoriser l’accès, comme une application tierce : aucun jeton à copier. L’accès se renouvelle seul ; seuls les outils de lecture que vous cochez sont appelés. Si l’outil fournit plutôt un jeton, collez-le ci-dessous.
+      </p>
+    </div>
+  );
+}
+
 function SetupTab({ c, admin, onPatch }: { c: Connector; admin: boolean; onPatch: (b: Record<string, unknown>) => void }) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -288,6 +352,7 @@ function SetupTab({ c, admin, onPatch }: { c: Connector; admin: boolean; onPatch
               <Input defaultValue={String(c.config.url ?? '')} disabled={!admin} onBlur={(e) => e.target.value !== c.config.url && onPatch({ config: { url: e.target.value } })} />
             </div>
           )}
+          {c.kind === 'mcp' && <McpOAuth c={c} admin={admin} />}
           {c.fields.filter((f) => f.type === 'secret').map((f) => {
             const s = c.secrets[f.key];
             return (

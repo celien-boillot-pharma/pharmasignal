@@ -5,6 +5,8 @@ const envSchema = z.object({
   DATABASE_URL: z.string().url(),
   API_PORT: z.coerce.number().int().default(3001),
   WEB_ORIGIN: z.string().url().default('http://localhost:5173'),
+  /** Public URL of the API, used as the OAuth callback (`/api/connectors/oauth/callback`). Default: http://localhost:API_PORT. */
+  API_PUBLIC_URL: z.string().url().optional(),
   MASTER_KEY: z.string().refine((v) => Buffer.from(v, 'base64').length === 32, 'MASTER_KEY must be 32 bytes base64'),
   MASTER_KEY_ID: z.string().default('k1'),
   LEMLIST_DRY_RUN: z.enum(['true', 'false']).default('true'),

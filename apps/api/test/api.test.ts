@@ -278,7 +278,11 @@ describe.skipIf(!hasDb)('API (integration, local dev DB)', () => {
     const all = (await app.inject({ method: 'GET', url: '/api/lists', headers: h })).json() as Array<{ id: string; members: number }>;
     expect(all.find((l) => l.id === listId)?.members).toBe(created.json().stats.total);
 
-    const batch = await app.inject({ method: 'POST', url: '/api/push-batches', headers: h, payload: { listId, lemlistCampaignId: 'cam_mock_generic' } });
+    // With lemlist connected, only real campaigns are accepted; LEMLIST_DRY_RUN keeps the push simulated either way.
+    const camp = (await app.inject({ method: 'GET', url: '/api/lemlist/campaigns', headers: h })).json() as { campaigns: Array<{ id: string }>; dryRun: boolean };
+    expect(camp.dryRun).toBe(true);
+    const lemlistCampaignId = camp.campaigns[0]!.id;
+    const batch = await app.inject({ method: 'POST', url: '/api/push-batches', headers: h, payload: { listId, lemlistCampaignId } });
     expect(batch.statusCode).toBe(200);
     const batchId = batch.json().id as string;
 

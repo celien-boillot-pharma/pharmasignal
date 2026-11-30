@@ -2,8 +2,9 @@ import cronParser from 'cron-parser';
 import { and, desc, eq, like, sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import { adapterFor, withDefaultMappings } from '@pg/connectors';
-import { connectorContext, connectors, credentials, suppressionEntries, syncRuns, systemState } from '@pg/db';
+import { randomBytes } from 'node:crypto';
+import { adapterFor, finishMcpOAuth, startMcpOAuth, withDefaultMappings } from '@pg/connectors';
+import { auditLog, connectorContext, connectors, credentials, oauthRedirectUrl, oauthStore, suppressionEntries, syncRuns, systemState } from '@pg/db';
 import { airtableConfigSchema, anthropicConfigSchema, brevoConfigSchema, calendlyConfigSchema, CATALOG_BY_KEY, catalogKeyFor, hubspotConfigSchema, lemlistConfigSchema, mcpConfigSchema, webflowConfigSchema, type ConnectorCatalogEntry } from '@pg/shared';
 import { encryptSecret } from '../crypto.js';
 import type { Env } from '../env.js';
@@ -94,6 +95,7 @@ export const connectorRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app, 
           lastSuccessAt: c.lastSuccessAt,
           lastError: c.lastError,
           secrets,
+          oauth: c.kind === 'mcp' ? { connected: creds.some((x) => x.key === `${c.key}:oauth_tokens`) } : null,
           lastRun: runByKey.get(c.key) ?? null,
         };
       }),
@@ -159,6 +161,80 @@ export const connectorRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app, 
       .where(eq(connectors.key, row.key));
     await app.audit(req, 'connector.test', 'connector', row.key, null, { ok: result.ok });
     return { ok: result.ok, message: result.message, discovered: result.discovered ?? null, config };
+  });
+
+  // ─── OAuth for MCP servers (the person authorizes with their own account; no token is pasted) ─────────────────
+  const OAUTH_STATE_TTL_MS = 15 * 60_000;
+  const runTest = async (key: string) => {
+    const adapter = adapterFor(key);
+    if (!adapter) return { ok: false, message: 'Connecteur indisponible.' };
+    let result;
+    try {
+      result = await adapter.health(await connectorContext(app.db, key, env.MASTER_KEY));
+    } catch (e) {
+      result = { ok: false, message: (e as Error).message };
+    }
+    await app.db.update(connectors).set({ lastTestAt: new Date(), lastTestOk: result.ok, lastTestMessage: result.message.slice(0, 500), ...(result.discovered ? { discovered: result.discovered } : {}) }).where(eq(connectors.key, key));
+    return result;
+  };
+
+  app.post('/api/connectors/:key/oauth/start', { config: { auth: ADMINS }, schema: { params: keyParam } }, async (req, reply) => {
+    const row = await loadRow(req.params.key);
+    if (!row || row.kind !== 'mcp') return reply.code(400).send({ error: 'not_oauth', message: 'Ce connecteur ne se connecte pas par OAuth.' });
+    const url = mcpConfigSchema.parse(row.config ?? {}).url;
+    const state = randomBytes(24).toString('base64url');
+    await app.db.insert(systemState).values({ key: `oauth_state:${state}`, value: { connector: row.key, by: req.user!.id, at: Date.now() } });
+    try {
+      const r = await startMcpOAuth(url, oauthStore(app.db, row.key, env.MASTER_KEY), oauthRedirectUrl(), state);
+      await app.audit(req, 'connector.oauth_start', 'connector', row.key, null, { url });
+      if ('authorized' in r) {
+        await app.db.delete(systemState).where(eq(systemState.key, `oauth_state:${state}`));
+        const t = await runTest(row.key);
+        return { authorized: true, ok: t.ok, message: t.message };
+      }
+      return { authorizeUrl: r.authorizeUrl };
+    } catch (e) {
+      await app.db.delete(systemState).where(eq(systemState.key, `oauth_state:${state}`));
+      return reply.code(502).send({ error: 'oauth_discovery', message: `Le serveur n’accepte pas la connexion OAuth : ${(e as Error).message}` });
+    }
+  });
+
+  // The authorization server sends the browser back here. Public route: the single-use `state` (15 min) is the proof.
+  app.get(
+    '/api/connectors/oauth/callback',
+    {
+      config: { auth: 'public', rateLimit: { max: 30, timeWindow: '1 minute' } },
+      schema: { querystring: z.object({ code: z.string().max(4000).optional(), state: z.string().max(200).optional(), error: z.string().max(200).optional(), error_description: z.string().max(500).optional() }) },
+    },
+    async (req, reply) => {
+      const back = (params: Record<string, string>) => reply.redirect(`${env.WEB_ORIGIN}/connecteurs?${new URLSearchParams(params).toString()}`);
+      const { code, state, error, error_description } = req.query;
+      if (!state) return back({ oauth: 'error', message: 'Réponse OAuth incomplète.' });
+      const [st] = await app.db.select().from(systemState).where(eq(systemState.key, `oauth_state:${state}`));
+      await app.db.delete(systemState).where(eq(systemState.key, `oauth_state:${state}`));
+      const v = st?.value as { connector?: string; by?: string; at?: number } | undefined;
+      if (!v?.connector || !v.at || Date.now() - v.at > OAUTH_STATE_TTL_MS) return back({ oauth: 'error', message: 'Lien d’autorisation expiré : recommencez.' });
+      if (error || !code) return back({ oauth: 'error', key: v.connector, message: error_description ?? error ?? 'Autorisation refusée.' });
+      const row = await loadRow(v.connector);
+      if (!row) return back({ oauth: 'error', message: 'Connecteur introuvable.' });
+      try {
+        await finishMcpOAuth(mcpConfigSchema.parse(row.config ?? {}).url, oauthStore(app.db, row.key, env.MASTER_KEY), oauthRedirectUrl(), code);
+      } catch (e) {
+        return back({ oauth: 'error', key: row.key, message: (e as Error).message.slice(0, 200) });
+      }
+      const t = await runTest(row.key);
+      await app.db.insert(auditLog).values({ actorId: v.by ?? null, action: 'connector.oauth_connected', entity: 'connector', entityId: row.key, before: null, after: { ok: t.ok } });
+      return back({ oauth: t.ok ? 'ok' : 'error', key: row.key, message: t.message.slice(0, 200) });
+    },
+  );
+
+  app.post('/api/connectors/:key/oauth/disconnect', { config: { auth: ADMINS }, schema: { params: keyParam } }, async (req, reply) => {
+    const row = await loadRow(req.params.key);
+    if (!row || row.kind !== 'mcp') return reply.code(400).send({ error: 'not_oauth', message: 'Ce connecteur ne se connecte pas par OAuth.' });
+    await app.db.delete(credentials).where(like(credentials.key, `${row.key}:oauth_%`));
+    await app.db.update(connectors).set({ enabled: false, lastTestOk: null, lastTestMessage: 'Déconnecté (OAuth révoqué dans l’outil).' }).where(eq(connectors.key, row.key));
+    await app.audit(req, 'connector.oauth_disconnect', 'connector', row.key, null, null);
+    return { ok: true };
   });
 
   app.patch(
