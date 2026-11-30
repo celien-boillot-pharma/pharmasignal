@@ -74,7 +74,9 @@ export const CONNECTOR_CATALOG: readonly ConnectorCatalogEntry[] = [
     scopes: ['data.records:read', 'schema.bases:read (limité à la base)'],
     docsUrl: 'https://airtable.com/developers/web/api/list-records',
     fields: [
-      { key: 'token', label: 'Personal Access Token', type: 'secret', required: true, placeholder: 'pat…', help: 'Scopes data.records:read + schema.bases:read, accès limité à la base concernée.' },
+      { key: 'token', label: 'Personal Access Token (ou OAuth ci-dessous)', type: 'secret', required: false, placeholder: 'pat…', help: 'Scopes data.records:read + schema.bases:read, accès limité à la base concernée. Inutile si vous vous connectez par OAuth.' },
+      { key: 'oauthClientId', label: 'OAuth : Client ID de l’intégration', type: 'text', required: false, placeholder: '…', help: 'airtable.com/create/oauth → enregistrez l’intégration avec l’URL de retour affichée ci-dessous et les seuls scopes data.records:read + schema.bases:read.' },
+      { key: 'oauthClientSecret', label: 'OAuth : Client secret (si généré)', type: 'secret', required: false, help: 'Optionnel. Airtable recommande d’en générer un quand les jetons sont demandés par un serveur.' },
       { key: 'baseId', label: 'ID de la base', type: 'text', required: true, placeholder: 'app…' },
       { key: 'tableId', label: 'ID ou nom de la table', type: 'text', required: true, placeholder: 'tbl… ou Officines' },
     ],
@@ -201,6 +203,8 @@ export const hubspotConfigSchema = z.object({
 export type HubspotConfig = z.infer<typeof hubspotConfigSchema>;
 
 export const airtableConfigSchema = z.object({
+  /** OAuth integration registered by the customer at airtable.com/create/oauth (not a secret). */
+  oauthClientId: z.string().max(200).optional(),
   baseId: z.string().regex(/^app[A-Za-z0-9]{14}$/, 'ID de base Airtable invalide (app…)').optional(),
   tableId: z.string().min(1).max(100).optional(),
   finessField: z.string().default(''),

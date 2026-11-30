@@ -12,6 +12,7 @@ import { rechercheEntreprisesAdapter } from './recherche-entreprises.js';
 export * from './recherche-entreprises.js';
 export * from './bodacc.js';
 export * from './mcp-oauth.js';
+export * from './oauth2.js';
 import { webflowAdapter } from './webflow.js';
 import type { ConnectorAdapter } from './types.js';
 

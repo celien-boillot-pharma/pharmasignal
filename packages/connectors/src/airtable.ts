@@ -1,5 +1,6 @@
 import { airtableConfigSchema, suggestListForAirtableMotif } from '@pg/shared';
 import { ConnectorHttpError, normFiness, normSiret, readJson } from './http.js';
+import { AIRTABLE_OAUTH, oauth2AccessToken } from './oauth2.js';
 import { emptyOutput, type ConnectorAdapter, type ConnectorContext } from './types.js';
 
 /**
@@ -15,9 +16,16 @@ interface RecordsPage {
   offset?: string;
 }
 
-const auth = (ctx: ConnectorContext) => {
-  if (!ctx.secrets.token) throw new Error('Jeton Airtable manquant.');
-  return { authorization: `Bearer ${ctx.secrets.token}` };
+/** A pasted Personal Access Token wins; otherwise OAuth (authorized once with the person's account, refreshed here). */
+const auth = async (ctx: ConnectorContext): Promise<Record<string, string>> => {
+  if (ctx.secrets.token) return { authorization: `Bearer ${ctx.secrets.token}` };
+  const clientId = airtableConfigSchema.parse(ctx.config).oauthClientId;
+  if (clientId && ctx.oauth) {
+    const access = await oauth2AccessToken(AIRTABLE_OAUTH, { clientId, clientSecret: ctx.secrets.oauthClientSecret ?? null, redirectUrl: ctx.oauth.redirectUrl }, ctx.oauth.store, ctx.fetch ?? fetch);
+    if (access) return { authorization: `Bearer ${access}` };
+    throw new Error('Autorisation requise : cliquez « Se connecter avec mon compte » (OAuth Airtable).');
+  }
+  throw new Error('Jeton Airtable manquant : collez un Personal Access Token ou configurez la connexion OAuth.');
 };
 
 function target(ctx: ConnectorContext) {
@@ -42,10 +50,10 @@ export const airtableAdapter: ConnectorAdapter = {
   async health(ctx) {
     try {
       const { baseId, tableId } = target(ctx);
-      const page = await readJson<RecordsPage>(`${BASE}/${baseId}/${encodeURIComponent(tableId)}?pageSize=3`, { headers: auth(ctx), fetchImpl: ctx.fetch, retries: 1 });
+      const page = await readJson<RecordsPage>(`${BASE}/${baseId}/${encodeURIComponent(tableId)}?pageSize=3`, { headers: await auth(ctx), fetchImpl: ctx.fetch, retries: 1 });
       let fields: Array<{ name: string; type: string; choices: string[] }> = [];
       try {
-        const meta = await readJson<{ tables: Array<{ id: string; name: string; fields: Array<{ name: string; type: string; options?: { choices?: Array<{ name: string }> } }> }> }>(`${BASE}/meta/bases/${baseId}/tables`, { headers: auth(ctx), fetchImpl: ctx.fetch, retries: 1 });
+        const meta = await readJson<{ tables: Array<{ id: string; name: string; fields: Array<{ name: string; type: string; options?: { choices?: Array<{ name: string }> } }> }> }>(`${BASE}/meta/bases/${baseId}/tables`, { headers: await auth(ctx), fetchImpl: ctx.fetch, retries: 1 });
         const table = meta.tables.find((t) => t.id === tableId || t.name === tableId);
         fields = (table?.fields ?? []).map((f) => ({ name: f.name, type: f.type, choices: f.options?.choices?.map((c) => c.name) ?? [] }));
       } catch {
@@ -68,7 +76,7 @@ export const airtableAdapter: ConnectorAdapter = {
     let skipped = 0;
     do {
       const page = await readJson<RecordsPage>(`${BASE}/${baseId}/${encodeURIComponent(tableId)}?pageSize=100${offset ? `&offset=${encodeURIComponent(offset)}` : ''}`, {
-        headers: auth(ctx),
+        headers: await auth(ctx),
         fetchImpl: ctx.fetch,
         signal: ctx.signal,
       });

@@ -28,14 +28,28 @@ export async function connectorContext(db: Db, key: string, masterKey: string): 
   if (!row) throw new Error(`Connecteur inconnu : ${key}`);
   const creds = await db.select().from(credentials).where(like(credentials.key, `${key}:%`));
   const secrets: Record<string, string> = Object.fromEntries(creds.map((c) => [c.key.slice(key.length + 1), decryptSecret(c, masterKey)]));
-  // Extra Airtable tables reuse the main Airtable token unless they have their own.
-  if (key.startsWith('airtable_') && !secrets.token) {
-    const [main] = await db.select().from(credentials).where(eq(credentials.key, 'airtable:token'));
-    if (main) secrets.token = decryptSecret(main, masterKey);
+  // Extra Airtable tables reuse the main Airtable access (token, or OAuth integration + authorization) unless they have their own.
+  let config = (row.config ?? {}) as Record<string, unknown>;
+  let oauthKey = key;
+  if (key.startsWith('airtable_')) {
+    if (!secrets.token) {
+      const [main] = await db.select().from(credentials).where(eq(credentials.key, 'airtable:token'));
+      if (main) secrets.token = decryptSecret(main, masterKey);
+    }
+    if (!config.oauthClientId) {
+      const [mainRow] = await db.select({ config: connectors.config }).from(connectors).where(eq(connectors.key, 'airtable'));
+      const mainCfg = (mainRow?.config ?? {}) as Record<string, unknown>;
+      if (mainCfg.oauthClientId) {
+        config = { ...config, oauthClientId: mainCfg.oauthClientId };
+        oauthKey = 'airtable';
+        const [sec] = await db.select().from(credentials).where(eq(credentials.key, 'airtable:oauthClientSecret'));
+        if (sec && !secrets.oauthClientSecret) secrets.oauthClientSecret = decryptSecret(sec, masterKey);
+      }
+    }
   }
   // OAuth material (registered client, tokens, PKCE verifier) is not a « secret field » of the form: kept apart.
   for (const k of Object.keys(secrets)) if (k.startsWith('oauth_')) delete secrets[k];
-  return { label: row.label, secrets, config: row.config ?? {}, oauth: { store: oauthStore(db, key, masterKey), redirectUrl: oauthRedirectUrl() } };
+  return { label: row.label, secrets, config, oauth: { store: oauthStore(db, oauthKey, masterKey), redirectUrl: oauthRedirectUrl() } };
 }
 
 /** Where the authorization server sends the person back (must be reachable by their browser). */

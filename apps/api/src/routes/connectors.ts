@@ -3,7 +3,7 @@ import { and, desc, eq, like, sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { randomBytes } from 'node:crypto';
-import { adapterFor, finishMcpOAuth, startMcpOAuth, withDefaultMappings } from '@pg/connectors';
+import { adapterFor, AIRTABLE_OAUTH, finishMcpOAuth, finishOAuth2, startMcpOAuth, startOAuth2, withDefaultMappings } from '@pg/connectors';
 import { auditLog, connectorContext, connectors, credentials, oauthRedirectUrl, oauthStore, suppressionEntries, syncRuns, systemState } from '@pg/db';
 import { airtableConfigSchema, anthropicConfigSchema, brevoConfigSchema, calendlyConfigSchema, CATALOG_BY_KEY, catalogKeyFor, hubspotConfigSchema, lemlistConfigSchema, mcpConfigSchema, webflowConfigSchema, type ConnectorCatalogEntry } from '@pg/shared';
 import { encryptSecret } from '../crypto.js';
@@ -95,7 +95,7 @@ export const connectorRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app, 
           lastSuccessAt: c.lastSuccessAt,
           lastError: c.lastError,
           secrets,
-          oauth: c.kind === 'mcp' ? { connected: creds.some((x) => x.key === `${c.key}:oauth_tokens`) } : null,
+          oauth: c.kind === 'mcp' || c.key === 'airtable' ? { connected: creds.some((x) => x.key === `${c.key}:oauth_tokens`), redirectUrl: oauthRedirectUrl() } : null,
           lastRun: runByKey.get(c.key) ?? null,
         };
       }),
@@ -180,6 +180,17 @@ export const connectorRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app, 
 
   app.post('/api/connectors/:key/oauth/start', { config: { auth: ADMINS }, schema: { params: keyParam } }, async (req, reply) => {
     const row = await loadRow(req.params.key);
+    // Airtable: OAuth 2.0 + PKCE with the integration the customer registered (client id in the config).
+    if (row?.key === 'airtable') {
+      const clientId = airtableConfigSchema.parse(row.config ?? {}).oauthClientId;
+      if (!clientId) return reply.code(400).send({ error: 'client_id', message: 'Renseignez d’abord le Client ID de votre intégration OAuth Airtable.' });
+      const ctx = await connectorContext(app.db, row.key, env.MASTER_KEY);
+      const state = randomBytes(24).toString('base64url');
+      await app.db.insert(systemState).values({ key: `oauth_state:${state}`, value: { connector: row.key, by: req.user!.id, at: Date.now(), kind: 'oauth2' } });
+      const authorizeUrl = await startOAuth2(AIRTABLE_OAUTH, { clientId, clientSecret: ctx.secrets.oauthClientSecret ?? null, redirectUrl: oauthRedirectUrl() }, oauthStore(app.db, row.key, env.MASTER_KEY), state);
+      await app.audit(req, 'connector.oauth_start', 'connector', row.key, null, { provider: 'airtable', scopes: AIRTABLE_OAUTH.scopes });
+      return { authorizeUrl };
+    }
     if (!row || row.kind !== 'mcp') return reply.code(400).send({ error: 'not_oauth', message: 'Ce connecteur ne se connecte pas par OAuth.' });
     const url = mcpConfigSchema.parse(row.config ?? {}).url;
     const state = randomBytes(24).toString('base64url');
@@ -218,7 +229,13 @@ export const connectorRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app, 
       const row = await loadRow(v.connector);
       if (!row) return back({ oauth: 'error', message: 'Connecteur introuvable.' });
       try {
-        await finishMcpOAuth(mcpConfigSchema.parse(row.config ?? {}).url, oauthStore(app.db, row.key, env.MASTER_KEY), oauthRedirectUrl(), code);
+        if ((v as { kind?: string }).kind === 'oauth2') {
+          const ctx = await connectorContext(app.db, row.key, env.MASTER_KEY);
+          const clientId = airtableConfigSchema.parse(row.config ?? {}).oauthClientId ?? '';
+          await finishOAuth2(AIRTABLE_OAUTH, { clientId, clientSecret: ctx.secrets.oauthClientSecret ?? null, redirectUrl: oauthRedirectUrl() }, oauthStore(app.db, row.key, env.MASTER_KEY), code);
+        } else {
+          await finishMcpOAuth(mcpConfigSchema.parse(row.config ?? {}).url, oauthStore(app.db, row.key, env.MASTER_KEY), oauthRedirectUrl(), code);
+        }
       } catch (e) {
         return back({ oauth: 'error', key: row.key, message: (e as Error).message.slice(0, 200) });
       }
@@ -230,7 +247,7 @@ export const connectorRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app, 
 
   app.post('/api/connectors/:key/oauth/disconnect', { config: { auth: ADMINS }, schema: { params: keyParam } }, async (req, reply) => {
     const row = await loadRow(req.params.key);
-    if (!row || row.kind !== 'mcp') return reply.code(400).send({ error: 'not_oauth', message: 'Ce connecteur ne se connecte pas par OAuth.' });
+    if (!row || (row.kind !== 'mcp' && row.key !== 'airtable')) return reply.code(400).send({ error: 'not_oauth', message: 'Ce connecteur ne se connecte pas par OAuth.' });
     await app.db.delete(credentials).where(like(credentials.key, `${row.key}:oauth_%`));
     await app.db.update(connectors).set({ enabled: false, lastTestOk: null, lastTestMessage: 'Déconnecté (OAuth révoqué dans l’outil).' }).where(eq(connectors.key, row.key));
     await app.audit(req, 'connector.oauth_disconnect', 'connector', row.key, null, null);

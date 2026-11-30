@@ -857,6 +857,7 @@
 ---
 
 ### Airtable
+- **OAuth (2026-12-01)** : alternative au jeton personnel (Personal Access Token), voir l'ADR 0014. L'intégration se crée sur `airtable.com/create/oauth`, en lecture seule (`data.records:read`, `schema.bases:read`). Pour autoriser des personnes hors de l'espace de développement, Airtable exige une URL de conditions d'utilisation, un email de support et une URL de politique de confidentialité.
 - **Statut** : ✅ vérifié, avec des réserves mineures. PAT, scopes, list records, rate limits, webhooks et quotas mensuels sont confirmés sur les docs officielles. L'incrémental par `LAST_MODIFIED_TIME()` repose sur la doc des formules et sur des retours de la communauté.
 - **Doc officielle** :
   - Scopes : https://airtable.com/developers/web/api/scopes

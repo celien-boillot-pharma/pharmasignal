@@ -25,3 +25,14 @@ C'est le parcours standard de la spécification d'autorisation MCP.
 
 - L'adresse de retour doit être joignable par le navigateur de la personne : `API_PUBLIC_URL`, par défaut `http://localhost:3001`. Sur le serveur Medigreen, ce sera l'URL HTTPS publique.
 - Si le serveur d'autorisation refuse une adresse de retour `http://localhost`, la connexion ne sera possible qu'une fois l'outil installé en HTTPS.
+
+## Complément (2026-12-01) : Airtable en OAuth, en lecture
+
+- Airtable n'a pas d'enregistrement dynamique. Une intégration est créée **une fois** sur `airtable.com/create/oauth`, avec uniquement les scopes `data.records:read` et `schema.bases:read` et l'URL de retour de l'outil ; `http://localhost` est accepté, sinon HTTPS. On colle son Client ID, plus le secret s'il a été généré.
+- Client `oauth2.ts`, conforme à la référence officielle :
+  - autorisation `https://airtable.com/oauth2/v1/authorize` et jeton `…/token`, en `x-www-form-urlencoded` ;
+  - PKCE S256 ; `client_id` dans le corps sans secret, HTTP Basic obligatoire avec un secret ;
+  - jeton d'accès de 60 minutes, renouvelé 2 minutes avant expiration ;
+  - jeton de renouvellement **changé à chaque renouvellement** (l'ancien est invalidé) et valable 60 jours ;
+  - un 409 (renouvellement en concurrence) relit le stockage ; un 400 ou 401 au renouvellement efface l'autorisation et demande de se reconnecter.
+- Un Personal Access Token collé reste prioritaire. Les tables Airtable supplémentaires réutilisent l'autorisation principale.

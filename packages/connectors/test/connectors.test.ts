@@ -570,3 +570,64 @@ describe('MCP OAuth (discovery, dynamic registration, PKCE) — mirrors the real
     expect(store.data.has(OAUTH_FIELDS.verifier)).toBe(false); // single use
   });
 });
+
+import { AIRTABLE_OAUTH, finishOAuth2, oauth2AccessToken, startOAuth2 } from '../src/oauth2.js';
+
+describe('Airtable OAuth 2.0 + PKCE (pre-registered integration, rules from the official reference)', () => {
+  const memStore = (): OAuthStore & { data: Map<string, string> } => {
+    const data = new Map<string, string>();
+    return { data, get: async (f) => data.get(f) ?? null, set: async (f, v) => void (v === null ? data.delete(f) : data.set(f, v)) };
+  };
+  const redirectUrl = 'http://localhost:3001/api/connectors/oauth/callback';
+  const calls: Array<{ auth: string | null; body: URLSearchParams }> = [];
+  let refreshN = 0;
+  const f = (async (_url: string | URL, init?: RequestInit) => {
+    const body = new URLSearchParams(String(init?.body));
+    calls.push({ auth: (init?.headers as Record<string, string>).authorization ?? null, body });
+    if (body.get('grant_type') === 'authorization_code') return jsonResponse({ access_token: 'at1', refresh_token: 'rt1', token_type: 'Bearer', expires_in: 3600, refresh_expires_in: 5_184_000, scope: 'data.records:read schema.bases:read' });
+    if (body.get('refresh_token') === 'revoked') return jsonResponse({ error: 'invalid_grant', error_description: 'refresh token revoked' }, { status: 400 });
+    refreshN += 1;
+    return jsonResponse({ access_token: `at${refreshN + 1}`, refresh_token: `rt${refreshN + 1}`, expires_in: 3600 });
+  }) as typeof fetch;
+
+  it('builds a read-only authorization URL with PKCE S256 and a valid state', async () => {
+    const store = memStore();
+    const u = new URL(await startOAuth2(AIRTABLE_OAUTH, { clientId: 'cid', redirectUrl }, store, 'state_ABCdef-0123456789'));
+    expect(u.origin + u.pathname).toBe('https://airtable.com/oauth2/v1/authorize');
+    const q = Object.fromEntries(u.searchParams);
+    expect(q).toMatchObject({ client_id: 'cid', redirect_uri: redirectUrl, response_type: 'code', scope: 'data.records:read schema.bases:read', code_challenge_method: 'S256' });
+    const verifier = store.data.get('oauth_verifier')!;
+    expect(verifier).toMatch(/^[A-Za-z0-9._-]{43,128}$/);
+    const { createHash } = await import('node:crypto');
+    expect(q.code_challenge).toBe(createHash('sha256').update(verifier).digest('base64url'));
+  });
+
+  it('exchanges the code: client_id in the body without a secret, HTTP Basic (and no client_id) with one', async () => {
+    const store = memStore();
+    await startOAuth2(AIRTABLE_OAUTH, { clientId: 'cid', redirectUrl }, store, 'state_ABCdef-0123456789');
+    await finishOAuth2(AIRTABLE_OAUTH, { clientId: 'cid', redirectUrl }, store, 'code1', f);
+    const c1 = calls.at(-1)!;
+    expect([c1.auth, c1.body.get('client_id'), c1.body.get('code_verifier') !== null]).toEqual([null, 'cid', true]);
+    expect(store.data.has('oauth_verifier')).toBe(false);
+    await startOAuth2(AIRTABLE_OAUTH, { clientId: 'cid', clientSecret: 'sec', redirectUrl }, store, 'state_ABCdef-0123456789');
+    await finishOAuth2(AIRTABLE_OAUTH, { clientId: 'cid', clientSecret: 'sec', redirectUrl }, store, 'code2', f);
+    const c2 = calls.at(-1)!;
+    expect(c2.auth).toBe(`Basic ${Buffer.from('cid:sec').toString('base64')}`);
+    expect(c2.body.get('client_id')).toBeNull();
+  });
+
+  it('reuses a fresh token, refreshes (rotating the refresh token) near expiry, and asks to reconnect when revoked', async () => {
+    const store = memStore();
+    const now = Date.now();
+    store.data.set('oauth_tokens', JSON.stringify({ access_token: 'old', refresh_token: 'rt-old', expires_at: now + 30 * 60_000 }));
+    expect(await oauth2AccessToken(AIRTABLE_OAUTH, { clientId: 'cid', redirectUrl }, store, f, now)).toBe('old');
+    store.data.set('oauth_tokens', JSON.stringify({ access_token: 'old', refresh_token: 'rt-old', expires_at: now + 60_000 }));
+    const fresh = await oauth2AccessToken(AIRTABLE_OAUTH, { clientId: 'cid', redirectUrl }, store, f, now);
+    expect(fresh).not.toBe('old');
+    expect(JSON.parse(store.data.get('oauth_tokens')!).refresh_token).not.toBe('rt-old');
+    store.data.set('oauth_tokens', JSON.stringify({ access_token: 'x', refresh_token: 'revoked', expires_at: now - 1 }));
+    await expect(oauth2AccessToken(AIRTABLE_OAUTH, { clientId: 'cid', redirectUrl }, store, f, now)).rejects.toThrow(/Reconnectez-vous/);
+    expect(store.data.has('oauth_tokens')).toBe(false);
+    expect(await oauth2AccessToken(AIRTABLE_OAUTH, { clientId: 'cid', redirectUrl }, memStore(), f, now)).toBeNull();
+  });
+});

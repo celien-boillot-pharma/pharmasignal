@@ -25,7 +25,7 @@ interface Connector extends ConnectorView {
   lastTestMessage: string | null;
   secrets: Record<string, { configured: boolean; last4?: string; updatedAt?: string }>;
   /** MCP servers: authorized with the person's own account (OAuth), no token pasted. */
-  oauth: { connected: boolean } | null;
+  oauth: { connected: boolean; redirectUrl: string } | null;
   lastRun: { status: string; startedAt: string; finishedAt: string | null; readCount: number; error: string | null } | null;
 }
 interface Run {
@@ -299,8 +299,22 @@ function McpOAuth({ c, admin }: { c: Connector; admin: boolean }) {
     },
   });
   const connected = !!c.oauth?.connected;
+  const isAirtable = c.key === 'airtable';
+  const missingClient = isAirtable && !c.config.oauthClientId;
   return (
     <div className="rounded-md border border-border p-3 text-[13px]">
+      {isAirtable && (
+        <div className="mb-2 space-y-1 text-[12px] text-muted">
+          <p>
+            Pour se connecter sans jeton : créez une fois une intégration sur <a href="https://airtable.com/create/oauth" target="_blank" rel="noreferrer noopener" className="text-brand hover:underline">airtable.com/create/oauth</a>, avec uniquement les scopes <code>data.records:read</code> et <code>schema.bases:read</code>, et cette URL de retour :
+          </p>
+          <p className="flex items-center gap-2">
+            <code className="rounded bg-panel-2 px-1.5 py-0.5 text-text">{c.oauth?.redirectUrl}</code>
+            <button type="button" className="text-brand hover:underline" onClick={() => void navigator.clipboard?.writeText(c.oauth?.redirectUrl ?? '').then(() => toast('URL de retour copiée.'))}>Copier</button>
+          </p>
+          <p>Puis collez le Client ID (et le secret s’il a été généré) dans les champs ci-dessous.</p>
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="flex items-center gap-1.5 font-medium">
           <ShieldCheck size={14} className={connected ? 'text-brand' : 'text-muted'} />
@@ -308,7 +322,7 @@ function McpOAuth({ c, admin }: { c: Connector; admin: boolean }) {
         </span>
         {admin && (
           <div className="flex gap-2">
-            <Button size="sm" variant={connected ? 'ghost' : 'primary'} disabled={start.isPending} onClick={() => start.mutate()}>
+            <Button size="sm" variant={connected ? 'ghost' : 'primary'} disabled={start.isPending || missingClient} onClick={() => start.mutate()}>
               {connected ? 'Ré-autoriser' : 'Se connecter avec mon compte'}
             </Button>
             {connected && <Button size="sm" variant="ghost" disabled={disconnect.isPending} onClick={() => disconnect.mutate()}>Déconnecter</Button>}
@@ -316,7 +330,9 @@ function McpOAuth({ c, admin }: { c: Connector; admin: boolean }) {
         )}
       </div>
       <p className="mt-1 text-[11px] text-muted">
-        L’outil vous demande d’autoriser l’accès, comme une application tierce : aucun jeton à copier. L’accès se renouvelle seul ; seuls les outils de lecture que vous cochez sont appelés. Si l’outil fournit plutôt un jeton, collez-le ci-dessous.
+        {isAirtable
+          ? 'Airtable vous demande d’autoriser l’accès en lecture aux bases que vous choisissez. L’accès se renouvelle seul (il expire après 60 jours sans aucune synchro). Un Personal Access Token collé reste prioritaire.'
+          : 'L’outil vous demande d’autoriser l’accès, comme une application tierce : aucun jeton à copier. L’accès se renouvelle seul ; seuls les outils de lecture que vous cochez sont appelés. Si l’outil fournit plutôt un jeton, collez-le ci-dessous.'}
       </p>
     </div>
   );
@@ -352,7 +368,7 @@ function SetupTab({ c, admin, onPatch }: { c: Connector; admin: boolean; onPatch
               <Input defaultValue={String(c.config.url ?? '')} disabled={!admin} onBlur={(e) => e.target.value !== c.config.url && onPatch({ config: { url: e.target.value } })} />
             </div>
           )}
-          {c.kind === 'mcp' && <McpOAuth c={c} admin={admin} />}
+          {c.oauth && <McpOAuth c={c} admin={admin} />}
           {c.fields.filter((f) => f.type === 'secret').map((f) => {
             const s = c.secrets[f.key];
             return (
