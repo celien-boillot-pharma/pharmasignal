@@ -71,6 +71,13 @@
       "when": 1796031316061,
       "tag": "0009_managers_hash",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796051391555,
+      "tag": "0010_crosssell",
+      "breakpoints": true
     }
   ]
 }

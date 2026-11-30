@@ -28,3 +28,4 @@ export * from './proximity-service.js';
 export * from './identity-service.js';
 export * from './email-check-service.js';
 export * from './reference-lists.js';
+export * from './crosssell-service.js';

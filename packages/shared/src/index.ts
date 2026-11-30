@@ -7,3 +7,4 @@ export * from './playbooks.js';
 export * from './personalization.js';
 export * from './connectors.js';
 export * from './scenarios.js';
+export * from './crosssell.js';

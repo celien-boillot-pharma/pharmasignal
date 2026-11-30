@@ -13,6 +13,7 @@ export * from './recherche-entreprises.js';
 export * from './bodacc.js';
 export * from './mcp-oauth.js';
 export * from './oauth2.js';
+export * from './crosssell-airtable.js';
 import { webflowAdapter } from './webflow.js';
 import type { ConnectorAdapter } from './types.js';
 
@@ -36,3 +37,4 @@ export function adapterFor(key: string): ConnectorAdapter | null {
     ({ finess: finessAdapter, hubspot: hubspotAdapter, airtable: airtableAdapter, rpps: rppsAdapter, webflow: webflowAdapter, brevo: brevoAdapter, calendly: calendlyAdapter, anthropic: anthropicAdapter, lemlist: lemlistAdapter, bodacc: bodaccAdapter, recherche_entreprises: rechercheEntreprisesAdapter } as Record<string, ConnectorAdapter>)[key] ?? null
   );
 }
+export { airtableAuth } from './airtable.js';

@@ -642,3 +642,36 @@ export const enrichments = pgTable(
   },
   (t) => [index('enrichments_org_idx').on(t.organizationId, t.createdAt), index('enrichments_status_idx').on(t.status, t.createdAt)],
 );
+
+// ─── Cross-sell Exp-Easy (ADR 0015) — our clients only, read from Airtable; follow-up lives here, never in Airtable ──
+
+export const crosssellAccounts = pgTable(
+  'crosssell_accounts',
+  {
+    id: id(),
+    airtableRecordId: text('airtable_record_id').notNull(),
+    organizationId: uuid('organization_id').references(() => organizations.id),
+    name: text('name').notNull(),
+    city: text('city'),
+    department: text('department'),
+    groupement: text('groupement'),
+    siren: text('siren'),
+    contactName: text('contact_name'),
+    email: text('email'),
+    phone: text('phone'),
+    metrics: jsonb('metrics').notNull(),
+    score: integer('score').notNull().default(0),
+    tier: text('tier', { enum: ['prioritaire', 'a_travailler', 'plus_tard', 'exclu'] }).notNull().default('plus_tard'),
+    explanation: jsonb('explanation').notNull().default([]),
+    angle: text('angle'),
+    /** Team follow-up (Laurent): stored in the platform only. */
+    followUp: text('follow_up', { enum: ['a_appeler', 'appele', 'rdv', 'essai', 'client', 'pas_interesse'] }),
+    followUpNote: text('follow_up_note'),
+    followUpBy: uuid('follow_up_by').references(() => users.id),
+    followUpAt: timestamp('follow_up_at', { withTimezone: true }),
+    syncedAt: timestamp('synced_at', { withTimezone: true }).notNull().defaultNow(),
+    removedAt: timestamp('removed_at', { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex('crosssell_airtable_uq').on(t.airtableRecordId), index('crosssell_score_idx').on(t.score)],
+);

@@ -640,3 +640,53 @@ describe('Airtable access priority', () => {
     expect(h.message).toMatch(/Personal Access Token|OAuth/);
   });
 });
+
+import { buildCrossSellClients, CROSSSELL_TABLES as XT, readAirtableTable } from '../src/crosssell-airtable.js';
+
+describe('Cross-sell Exp-Easy — Airtable read (clients only, GET only)', () => {
+  const now = new Date('2026-12-01T10:00:00Z');
+  const F = XT.clients.f, D = XT.dons.f;
+  const client = (id: string, fields: Record<string, unknown>) => ({ id, fields });
+  const don = (id: string, siren: number, date: string, value: number, products: number, categories = '') => ({ id, fields: { [D.siren]: siren, [D.date]: date, [D.value]: value, [D.products]: products, [D.categories]: categories } });
+
+  it('aggregates 12-month donations per client by SIREN, detects the pre-closing rush, billing and satisfaction', () => {
+    const out = buildCrossSellClients(
+      {
+        clients: [
+          client('recA', { [F.name]: 'SELARL PHARMACIE A', [F.usageName]: 'Pharmacie A', [F.siren]: 123456789, [F.statut]: { name: 'Donatrice' }, [F.closing]: '2026-12-31', [F.revenue]: 1_500_000, [F.vip]: { name: 'Oui' }, [F.antiGaspi]: ['recX'], [F.firstName]: 'Claire', [F.lastName]: 'Roy', [F.email]: 'Claire@PharmaA.test' }),
+          client('recB', { [F.name]: 'PHARMACIE B', [F.siren]: 987654321, [F.statut]: { name: 'Partenaire' } }),
+        ],
+        dons: [
+          don('d1', 123456789, '2026-11-20', 9000, 250, 'Parapharmacie\nConfiserie'),
+          don('d2', 123456789, '2025-11-10', 3000, 80), // 12-24 months ago → previous period
+          don('d3', 555, '2026-10-01', 100, 1), // unknown SIREN: ignored
+        ],
+        satisfaction: [{ id: 's1', fields: { [XT.satisfaction.f.don]: ['d1'], [XT.satisfaction.f.date]: '2026-11-25', [XT.satisfaction.f.status]: { name: 'Très satisfait' } } }],
+        billing: [{ id: 'b1', fields: { [XT.billing.f.status]: { name: 'Envoyée' }, [XT.billing.f.sent]: '2026-09-01', [XT.billing.f.tf]: ['tf1'], [XT.billing.f.reminders]: 2 } }],
+        fiscal: [{ id: 'tf1', fields: { [XT.fiscal.f.siren]: [123456789] } }],
+      },
+      now,
+    );
+    expect(out).toHaveLength(2); // exactly the clients table, nothing else
+    const a = out[0]!;
+    expect([a.name, a.siren, a.contactName, a.email]).toEqual(['Pharmacie A', '123456789', 'Claire Roy', 'claire@pharmaa.test']);
+    expect(a.metrics).toMatchObject({ statut: 'Donatrice', vip: true, dons12m: 1, products12m: 250, value12m: 9000, donsPrev12m: 1, valuePrev12m: 3000, categories12m: 2, fiscalYearEnd: '12-31', antiGaspi: true, satisfaction: 'positive', invoicesOverdue: 1, maxReminders: 2 });
+    expect(a.metrics.preClosingShare).toBe(1); // 20 Nov is within 60 days of 31 Dec
+    expect(out[1]!.metrics).toMatchObject({ statut: 'Partenaire', dons12m: 0, value12m: 0 });
+  });
+
+  it('only ever sends GET requests, by field ID, paginating with offset', async () => {
+    const methods: string[] = [];
+    const urls: string[] = [];
+    const f = (async (url: string | URL, init?: RequestInit) => {
+      methods.push(init?.method ?? 'GET');
+      urls.push(String(url));
+      return jsonResponse(String(url).includes('offset=') ? { records: [{ id: 'r2', fields: {} }] } : { records: [{ id: 'r1', fields: {} }], offset: 'o1' });
+    }) as typeof fetch;
+    const rows = await readAirtableTable({ secrets: { token: 'patTEST.0000' }, config: {}, fetch: f }, 'appI8RJh0qCVKlA8o', XT.clients);
+    expect(rows.map((r) => r.id)).toEqual(['r1', 'r2']);
+    expect(new Set(methods)).toEqual(new Set(['GET']));
+    expect(urls[0]).toContain('returnFieldsByFieldId=true');
+    expect(urls[0]).toContain(`fields%5B%5D=${XT.clients.f.siren}`);
+  });
+});

@@ -205,6 +205,8 @@ export type HubspotConfig = z.infer<typeof hubspotConfigSchema>;
 export const airtableConfigSchema = z.object({
   /** OAuth integration registered by the customer at airtable.com/create/oauth (not a secret). */
   oauthClientId: z.string().max(200).optional(),
+  /** Base read by the « Cross-sell Exp-Easy » tab (clients, dons, satisfaction, facturation). Default: baseId. */
+  crosssellBaseId: z.string().regex(/^app[A-Za-z0-9]{14}$/, 'ID de base Airtable invalide (app…)').optional(),
   baseId: z.string().regex(/^app[A-Za-z0-9]{14}$/, 'ID de base Airtable invalide (app…)').optional(),
   tableId: z.string().min(1).max(100).optional(),
   finessField: z.string().default(''),

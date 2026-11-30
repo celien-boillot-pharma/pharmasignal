@@ -17,7 +17,7 @@ interface RecordsPage {
 }
 
 /** A pasted Personal Access Token wins; otherwise OAuth (authorized once with the person's account, refreshed here). */
-const auth = async (ctx: ConnectorContext): Promise<Record<string, string>> => {
+export const airtableAuth = async (ctx: ConnectorContext): Promise<Record<string, string>> => {
   // Only a real personal access token (« pat… ») takes priority; a value pasted in the wrong field is ignored.
   if (ctx.secrets.token?.startsWith('pat')) return { authorization: `Bearer ${ctx.secrets.token}` };
   const clientId = airtableConfigSchema.parse(ctx.config).oauthClientId;
@@ -51,10 +51,10 @@ export const airtableAdapter: ConnectorAdapter = {
   async health(ctx) {
     try {
       const { baseId, tableId } = target(ctx);
-      const page = await readJson<RecordsPage>(`${BASE}/${baseId}/${encodeURIComponent(tableId)}?pageSize=3`, { headers: await auth(ctx), fetchImpl: ctx.fetch, retries: 1 });
+      const page = await readJson<RecordsPage>(`${BASE}/${baseId}/${encodeURIComponent(tableId)}?pageSize=3`, { headers: await airtableAuth(ctx), fetchImpl: ctx.fetch, retries: 1 });
       let fields: Array<{ name: string; type: string; choices: string[] }> = [];
       try {
-        const meta = await readJson<{ tables: Array<{ id: string; name: string; fields: Array<{ name: string; type: string; options?: { choices?: Array<{ name: string }> } }> }> }>(`${BASE}/meta/bases/${baseId}/tables`, { headers: await auth(ctx), fetchImpl: ctx.fetch, retries: 1 });
+        const meta = await readJson<{ tables: Array<{ id: string; name: string; fields: Array<{ name: string; type: string; options?: { choices?: Array<{ name: string }> } }> }> }>(`${BASE}/meta/bases/${baseId}/tables`, { headers: await airtableAuth(ctx), fetchImpl: ctx.fetch, retries: 1 });
         const table = meta.tables.find((t) => t.id === tableId || t.name === tableId);
         fields = (table?.fields ?? []).map((f) => ({ name: f.name, type: f.type, choices: f.options?.choices?.map((c) => c.name) ?? [] }));
       } catch {
@@ -77,7 +77,7 @@ export const airtableAdapter: ConnectorAdapter = {
     let skipped = 0;
     do {
       const page = await readJson<RecordsPage>(`${BASE}/${baseId}/${encodeURIComponent(tableId)}?pageSize=100${offset ? `&offset=${encodeURIComponent(offset)}` : ''}`, {
-        headers: await auth(ctx),
+        headers: await airtableAuth(ctx),
         fetchImpl: ctx.fetch,
         signal: ctx.signal,
       });
