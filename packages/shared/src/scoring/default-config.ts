@@ -35,6 +35,7 @@ export const DEFAULT_SCORING_CONFIG: ScoringConfig = scoringConfigSchema.parse({
     { key: 'ownership_change_rpps', label: 'Nouveau titulaire (RPPS)', category: 'intent', points: 45, halfLifeDays: 60, family: 'ownership_change', isHardTrigger: true, hardTriggerTtlDays: 45 },
     { key: 'pharmacy_opening', label: 'Ouverture / création d’officine', category: 'intent', points: 40, halfLifeDays: 90, family: 'opening', isHardTrigger: true, hardTriggerTtlDays: 60 },
     { key: FISCAL_WINDOW_SIGNAL, label: 'Clôture d’exercice dans 15 à 90 jours', category: 'intent', points: 30, halfLifeDays: null, window: { kind: 'before_fiscal_year_end', startDaysBefore: 90, endDaysBefore: 15 } },
+    { key: 'new_manager_registry', label: 'Nouveau dirigeant (registre des entreprises)', category: 'intent', points: 35, halfLifeDays: 60, family: 'ownership_change', maxOccurrences: 1, description: 'Changement de dirigeant au registre (API Recherche d’entreprises). Même famille que les cessions : jamais compté deux fois.' },
     { key: 'linkedin_new_owner', label: 'Prise de poste de titulaire (LinkedIn)', category: 'intent', points: 35, halfLifeDays: 60, family: 'ownership_change' },
     { key: 'pharmacy_transfer', label: 'Transfert ou regroupement d’officine', category: 'intent', points: 25, halfLifeDays: 90 },
     { key: 'simulator_started', label: 'Simulateur commencé, non terminé', category: 'intent', points: 30, halfLifeDays: 14 },

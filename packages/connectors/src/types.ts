@@ -89,6 +89,24 @@ export interface MeetingFact {
   utm: Record<string, string | null>;
 }
 
+/**
+ * Facts about an organization from a reference source (RPPS counts, company registry). Only the given fields are
+ * written, with their provenance. People's names are never carried: the registry managers travel as a hash only.
+ */
+export interface OrgFact {
+  finess?: string | null;
+  /** SIRET (14) or SIREN (9). */
+  siret?: string | null;
+  pharmacistCount?: number;
+  lastRevenue?: number;
+  revenueYear?: number;
+  headcountRange?: string | null;
+  /** SHA-256 of the sorted list of registered managers: a change means a new manager (new owner). */
+  managersHash?: string;
+  /** Date the registry last changed (when known), used as the date of a « new manager » signal. */
+  managersChangedAt?: string | null;
+}
+
 export interface SyncOutput {
   organizations: OrgUpsert[];
   contacts: ContactUpsert[];
@@ -101,6 +119,8 @@ export interface SyncOutput {
   meetings?: MeetingFact[];
   /** With meetings: the « RDV planifié » blacklist is rebuilt from the meetings table (start + N days). */
   meetingFreezeDays?: number;
+  /** Reference facts on organizations (pharmacist count, revenue, registry managers). */
+  orgFacts?: OrgFact[];
   read: number;
   notes: string[];
 }

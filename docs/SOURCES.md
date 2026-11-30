@@ -144,6 +144,13 @@
 
 ---
 
+- **Implémenté (2026-11-30)** : `packages/connectors/src/recherche-entreprises.ts`. Un passage par département sur `activite_principale=47.73Z&etat_administratif=A&minimal=true&include=finances,dirigeants`, à environ 4 req/s. Réponses réelles constatées :
+  - `finances` = `{ "2025": { "ca": …, "resultat_net": … } }`, **une seule année**. Un `ca` à 0 = confidentiel, il est ignoré ;
+  - `dirigeants[]` = `nom`, `prenoms`, `annee_de_naissance`, `date_de_naissance`, `qualite`, `nationalite`, `type_dirigeant` ;
+  - `tranche_effectif_salarie`, avec « NN » = non renseigné.
+
+  Seules sont conservées une **empreinte SHA-256** des dirigeants, pour détecter un changement → signal « Nouveau dirigeant », de la même famille que les cessions, et les valeurs CA et effectif. Ni nom, ni date de naissance, ni nationalité n'est stocké.
+
 ### API Sirene (INSEE) + fichiers stock SIRENE
 - **Statut** : ⚠️ partiel. Les éléments clés sont confirmés via les pages officielles INSEE et data.gouv. Le portail https://portail-api.insee.fr était indisponible lors de la consultation (« Portal API unreachable »), donc la doc Swagger n'a pas été lue.
 - **Doc officielle** :

@@ -1,5 +1,5 @@
 import { and, eq, inArray, isNotNull, isNull, like, or, sql } from 'drizzle-orm';
-import { adapterFor, type ConnectorContext, type SyncOutput } from '@pg/connectors';
+import { adapterFor, type ConnectorContext, type OrgFact, type SyncOutput } from '@pg/connectors';
 import type { Db } from './index.js';
 import { decryptSecret } from './crypto.js';
 import { activeSuppression } from './dsl-compiler.js';
@@ -150,7 +150,7 @@ export async function applySyncOutput(db: Db, source: string, out: SyncOutput, n
   }
 
   // 2. Resolve identifiers → organization ids (FINESS → SIRET → SIREN → HubSpot id), ADR 0002 order.
-  const idFacts: Array<{ finess?: string | null; siret?: string | null }> = [...out.suppressions, ...out.links, ...out.signals, ...out.contacts];
+  const idFacts: Array<{ finess?: string | null; siret?: string | null }> = [...out.suppressions, ...out.links, ...out.signals, ...out.contacts, ...(out.orgFacts ?? [])];
   const finessSet = [...new Set(idFacts.map((f) => f.finess).filter(Boolean) as string[])];
   const siretSet = [...new Set(idFacts.map((f) => f.siret).filter(Boolean) as string[])];
   const meetingFacts = out.meetings ?? [];
@@ -322,6 +322,69 @@ export async function applySyncOutput(db: Db, source: string, out: SyncOutput, n
     await db.update(organizations).set({ hubspotCompanyId: l.hubspotCompanyId }).where(and(eq(organizations.id, id), sql`${organizations.hubspotCompanyId} is distinct from ${l.hubspotCompanyId}`));
     byHs.set(l.hubspotCompanyId, id);
     stats.linked += 1;
+  }
+
+  // 3b. Reference facts (RPPS counts, company registry): only changed values are written, each with its provenance.
+  //     Two derived signals: a new registered manager (only when a previous hash existed) and a revenue up > 10 %.
+  if (out.orgFacts?.length) {
+    const facts = new Map<string, OrgFact>();
+    for (const f of out.orgFacts) {
+      const id = resolve(f);
+      if (!id) {
+        stats.unmatched += 1;
+        continue;
+      }
+      facts.set(id, { ...facts.get(id), ...f });
+    }
+    const ids = [...facts.keys()];
+    const current = new Map<string, { pharmacistCount: number | null; lastRevenue: number | null; revenueYear: number | null; headcountRange: string | null; managersHash: string | null }>();
+    for (const part of chunk(ids, 2000)) {
+      for (const r of await db
+        .select({ id: organizations.id, pharmacistCount: organizations.pharmacistCount, lastRevenue: organizations.lastRevenue, revenueYear: organizations.revenueYear, headcountRange: organizations.headcountRange, managersHash: organizations.managersHash })
+        .from(organizations)
+        .where(inArray(organizations.id, part)))
+        current.set(r.id, r);
+    }
+    const updates: Array<Record<string, unknown> & { id: string }> = [];
+    const prov: Array<typeof fieldProvenance.$inferInsert> = [];
+    const derived: Array<typeof signals.$inferInsert> = [];
+    for (const [id, f] of facts) {
+      const c = current.get(id);
+      if (!c) continue;
+      const u: Record<string, unknown> & { id: string } = { id };
+      const set = (field: string, key: keyof typeof c, v: unknown) => {
+        if (v === undefined || v === c[key]) return;
+        u[key] = v;
+        prov.push({ entity: 'organization', entityId: id, field, value: key === 'managersHash' ? null : String(v), source, fetchedAt: now, confidence: 1 });
+      };
+      set('pharmacist_count', 'pharmacistCount', f.pharmacistCount);
+      if (f.lastRevenue !== undefined && f.revenueYear !== undefined && (c.revenueYear === null || f.revenueYear >= c.revenueYear)) {
+        if (c.lastRevenue && c.revenueYear !== null && f.revenueYear > c.revenueYear && f.lastRevenue > c.lastRevenue * 1.1) {
+          derived.push({ organizationId: id, signalTypeKey: 'revenue_growth', occurredAt: now, source, evidence: { excerpt: `CA ${f.revenueYear} en hausse de ${Math.round((f.lastRevenue / c.lastRevenue - 1) * 100)} % sur ${c.revenueYear} (comptes publiés)` }, dedupKey: `revenue_growth:${id}:${f.revenueYear}` });
+        }
+        set('last_revenue', 'lastRevenue', f.lastRevenue);
+        set('revenue_year', 'revenueYear', f.revenueYear);
+      }
+      set('headcount_range', 'headcountRange', f.headcountRange);
+      if (f.managersHash !== undefined && f.managersHash !== c.managersHash) {
+        if (c.managersHash) {
+          const at = f.managersChangedAt && !Number.isNaN(Date.parse(f.managersChangedAt)) ? new Date(f.managersChangedAt) : now;
+          derived.push({ organizationId: id, signalTypeKey: 'new_manager_registry', occurredAt: at > now ? now : at, source, evidence: { excerpt: 'Changement de dirigeant inscrit au registre des entreprises' }, dedupKey: `new_manager:${id}:${f.managersHash.slice(0, 16)}` });
+        }
+        set('managers', 'managersHash', f.managersHash);
+      }
+      if (Object.keys(u).length > 1) updates.push(u);
+    }
+    for (const u of updates) {
+      const { id, ...patch } = u;
+      await db.update(organizations).set(patch as Partial<typeof organizations.$inferInsert>).where(eq(organizations.id, id));
+    }
+    for (const part of chunk(prov, 1000)) await db.insert(fieldProvenance).values(part);
+    if (derived.length) {
+      const ins = await db.insert(signals).values(derived).onConflictDoNothing({ target: signals.dedupKey }).returning({ id: signals.id });
+      stats.signalsCreated += ins.length;
+    }
+    stats.organizationsUpdated += updates.length;
   }
 
   // 4. Blacklists, re-synchronized per (source, list).

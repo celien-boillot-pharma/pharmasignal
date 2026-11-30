@@ -170,7 +170,18 @@ export const CONNECTOR_CATALOG: readonly ConnectorCatalogEntry[] = [
     fields: [],
     defaultCron: '0 8 * * *',
   },
-  { key: 'recherche_entreprises', label: 'Recherche d’entreprises', category: 'public', availability: 'planned', description: 'SIREN/SIRET, état administratif, dirigeants.', feeds: ['Complétion SIRET'], scopes: ['Aucun compte'], docsUrl: 'https://recherche-entreprises.api.gouv.fr/docs/', fields: [], defaultCron: '0 6 * * *' },
+  {
+    key: 'recherche_entreprises',
+    label: 'Recherche d’entreprises',
+    category: 'public',
+    availability: 'available',
+    description: 'Registre des entreprises (API de l’État, sans compte) : chiffre d’affaires publié, effectif et dirigeants de chaque pharmacie, rattachés par SIREN. Passage complet en 5 à 10 minutes.',
+    feeds: ['CA et effectif (Fit)', 'Signal « Nouveau dirigeant » (empreinte des dirigeants, jamais leurs noms)', 'Signal « Hausse du CA > 10 % »'],
+    scopes: ['Aucun compte : données publiques'],
+    docsUrl: 'https://recherche-entreprises.api.gouv.fr/docs/',
+    fields: [],
+    defaultCron: '0 6 * * 1',
+  },
 ];
 
 export const CATALOG_BY_KEY = new Map(CONNECTOR_CATALOG.map((c) => [c.key, c]));

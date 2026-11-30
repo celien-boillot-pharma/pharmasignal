@@ -10,6 +10,8 @@ import { emptyOutput, type ConnectorAdapter, type ContactUpsert } from './types.
 export const RPPS_RESOURCE = 'fffda7e9-0ea2-4c35-bba0-4496f3af935d';
 const BASE = `https://tabular-api.data.gouv.fr/api/resources/${RPPS_RESOURCE}/data/`;
 const PAGE_SIZE = 200;
+/** Exact label in the extraction (verified on real data 2026-11-30: 26 937 rows in SA33). */
+export const ADJOINT_ROLE = 'Adjoint';
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 type Row = Record<string, string | number | null>;
@@ -69,6 +71,28 @@ export const rppsAdapter: ConnectorAdapter = {
       await pause(150);
     }
     out.notes.push(`${out.read} lignes « Titulaire d’officine » lues (total annoncé ${total}), ${out.contacts.length} rattachables par FINESS.`);
+
+    // Pharmacist count per pharmacy = titulaires + adjoints (role « Adjoint », sector SA33). Adjoints are only
+    // COUNTED: no name, no contact is stored for them (data minimisation, they are not decision makers).
+    const counts = new Map<string, number>();
+    for (const c of out.contacts) counts.set(c.finess, (counts.get(c.finess) ?? 0) + 1);
+    let adjoints = 0;
+    page = 1;
+    for (;;) {
+      const p = await readJson<Page>(rppsUrl(page, ADJOINT_ROLE), { fetchImpl: ctx.fetch, signal: ctx.signal });
+      for (const r of p.data) {
+        const f = normFiness(r['Numéro FINESS site']);
+        if (!f) continue;
+        adjoints += 1;
+        counts.set(f, (counts.get(f) ?? 0) + 1);
+      }
+      if (!p.links.next || p.data.length === 0) break;
+      page += 1;
+      if (page % 20 === 0) ctx.log?.(`${adjoints} adjoints comptés…`);
+      await pause(150);
+    }
+    out.orgFacts = [...counts].map(([finess, n]) => ({ finess, pharmacistCount: n }));
+    out.notes.push(`${adjoints} pharmaciens adjoints comptés : nombre de pharmaciens connu pour ${counts.size} officines.`);
     return out;
   },
 };

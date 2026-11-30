@@ -64,6 +64,13 @@
       "when": 1795857738675,
       "tag": "0008_nearby_partners",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796031316061,
+      "tag": "0009_managers_hash",
+      "breakpoints": true
     }
   ]
 }

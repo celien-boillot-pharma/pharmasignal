@@ -190,11 +190,16 @@ describe('RPPS mapper', () => {
   });
   it('paginates the tabular API', async () => {
     const f = (async (url: string | URL) => {
-      const page = new URL(String(url)).searchParams.get('page');
+      const q = new URL(String(url)).searchParams;
+      const page = q.get('page');
+      if (q.get('Libellé rôle__exact') === 'Adjoint')
+        return jsonResponse({ data: [{ 'Numéro FINESS site': '010000131', "Nom d'exercice": 'NE PAS STOCKER' }, { 'Numéro FINESS site': '010000131' }, { 'Numéro FINESS site': null }], meta: { page: 1, page_size: 200, total: 3 }, links: { next: null } });
       return jsonResponse({ data: [{ 'Numéro FINESS site': page === '1' ? '010000131' : '010000149' }], meta: { page: Number(page), page_size: 200, total: 2 }, links: { next: page === '1' ? 'next' : null } });
     }) as typeof fetch;
     const out = await adapterFor('rpps')!.run({ secrets: {}, config: {}, fetch: f });
-    expect(out.contacts.map((c) => c.finess)).toEqual(['010000131', '010000149']);
+    expect(out.contacts.map((c) => c.finess)).toEqual(['010000131', '010000149']); // adjoints are not contacts
+    expect(out.orgFacts).toEqual([{ finess: '010000131', pharmacistCount: 3 }, { finess: '010000149', pharmacistCount: 1 }]);
+    expect(JSON.stringify(out)).not.toContain('NE PAS STOCKER');
   });
 });
 
@@ -472,5 +477,34 @@ describe('BODACC (shape verified on real announcements, 2026-11-30)', () => {
     expect(out.read).toBe(101);
     expect(out.signals).toHaveLength(202);
     expect(out.nextCursor).toEqual({ lastDate: '2026-11-28' });
+  });
+});
+
+import { DEPARTEMENTS, managersHash, mapUniteLegale, rechercheUrl } from '../src/recherche-entreprises.js';
+
+describe('Recherche d’entreprises (shape verified on real responses, 2026-11-30)', () => {
+  const pp = (nom: string, prenoms: string) => ({ type_dirigeant: 'personne physique', nom, prenoms, qualite: 'Gérant', annee_de_naissance: '1980', nationalite: 'Française' });
+  it('maps revenue, headcount and a managers fingerprint, never the names', () => {
+    const f = mapUniteLegale({ siren: '480782952', tranche_effectif_salarie: '03', date_mise_a_jour_rne: '2026-10-02', finances: { '2024': { ca: 1_200_000 }, '2025': { ca: 1_450_000.4, resultat_net: 90_000 } }, dirigeants: [pp('DUPONT', 'Claire')] });
+    expect(f).toMatchObject({ siret: '480782952', lastRevenue: 1_450_000, revenueYear: 2025, headcountRange: '03', managersChangedAt: '2026-10-02' });
+    expect(f!.managersHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(JSON.stringify(f)).not.toMatch(/DUPONT|Claire|1980/);
+  });
+  it('treats a 0 revenue as confidential and a « NN » headcount as unknown', () => {
+    const f = mapUniteLegale({ siren: '480782952', tranche_effectif_salarie: 'NN', finances: { '2025': { ca: 0, resultat_net: 151195 } }, dirigeants: [] });
+    expect(f).toEqual({ siret: '480782952' });
+  });
+  it('fingerprints managers regardless of order and accents, and changes when one changes', () => {
+    const a = managersHash([pp('Dupont', 'Claire'), pp('Martin', 'Léa')]);
+    expect(managersHash([pp('MARTIN', 'Lea'), pp('DUPONT', 'Claire')])).toBe(a);
+    expect(managersHash([pp('Martin', 'Léa'), pp('Bernard', 'Paul')])).not.toBe(a);
+    expect(managersHash([])).toBeNull();
+  });
+  it('covers every département, active pharmacies only', () => {
+    expect(DEPARTEMENTS).toContain('2A');
+    expect(DEPARTEMENTS).toContain('974');
+    expect(DEPARTEMENTS).not.toContain('20');
+    const q = new URL(rechercheUrl('69', 3)).searchParams;
+    expect([q.get('activite_principale'), q.get('etat_administratif'), q.get('page'), q.get('include')]).toEqual(['47.73Z', 'A', '3', 'finances,dirigeants']);
   });
 });

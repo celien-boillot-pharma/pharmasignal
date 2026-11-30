@@ -8,6 +8,8 @@ import { lemlistAdapter } from './lemlist.js';
 import { mcpAdapter } from './mcp.js';
 import { rppsAdapter } from './rpps.js';
 import { bodaccAdapter } from './bodacc.js';
+import { rechercheEntreprisesAdapter } from './recherche-entreprises.js';
+export * from './recherche-entreprises.js';
 export * from './bodacc.js';
 import { webflowAdapter } from './webflow.js';
 import type { ConnectorAdapter } from './types.js';
@@ -29,6 +31,6 @@ export function adapterFor(key: string): ConnectorAdapter | null {
   if (key.startsWith('mcp_')) return mcpAdapter;
   if (key.startsWith('airtable_')) return airtableAdapter;
   return (
-    ({ finess: finessAdapter, hubspot: hubspotAdapter, airtable: airtableAdapter, rpps: rppsAdapter, webflow: webflowAdapter, brevo: brevoAdapter, calendly: calendlyAdapter, anthropic: anthropicAdapter, lemlist: lemlistAdapter, bodacc: bodaccAdapter } as Record<string, ConnectorAdapter>)[key] ?? null
+    ({ finess: finessAdapter, hubspot: hubspotAdapter, airtable: airtableAdapter, rpps: rppsAdapter, webflow: webflowAdapter, brevo: brevoAdapter, calendly: calendlyAdapter, anthropic: anthropicAdapter, lemlist: lemlistAdapter, bodacc: bodaccAdapter, recherche_entreprises: rechercheEntreprisesAdapter } as Record<string, ConnectorAdapter>)[key] ?? null
   );
 }

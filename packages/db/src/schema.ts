@@ -128,6 +128,8 @@ export const organizations = pgTable(
     /** Clients in the same department (fallback when coordinates are missing). */
     departmentPartnersCount: integer('department_partners_count'),
     nearbyComputedAt: timestamp('nearby_computed_at', { withTimezone: true }),
+    /** SHA-256 of the registered managers (company registry); names are never stored. */
+    managersHash: text('managers_hash'),
     /** Fictitious demo row (seed). Real rows come from connectors (FINESS, HubSpot…). */
     isDemo: boolean('is_demo').notNull().default(false),
     ...timestamps,
