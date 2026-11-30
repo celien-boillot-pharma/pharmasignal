@@ -59,6 +59,8 @@ export const lemlistAdapter: ConnectorAdapter = {
       const notInSeq = lower(cfg.notInSequenceStates);
       const notInterested = lower(cfg.notInterestedStates);
       const bounced = lower(cfg.bouncedStates);
+      const delivered = lower(cfg.deliveredStates);
+      const deliveredEmails = new Set<string>();
       const all = (await listLemlistCampaigns(key(ctx), ctx.fetch)).filter((c) => !['draft', 'archived'].includes(c.status));
       let inSeq = 0, notInt = 0, bounce = 0;
       const known = new Map<string, KnownEmail>();
@@ -85,6 +87,7 @@ export const lemlistAdapter: ConnectorAdapter = {
             notInt += 1;
             out.suppressions.push({ listKey: 'pas_interesse', email, finess, reason: `Pas intéressé (lemlist, « ${c.name} »)`, externalRef: `lemlist:notint:${c.id}:${email ?? finess}`, ttlDays: 180 });
           }
+          if (delivered.has(state) && email) deliveredEmails.add(email);
           if (bounced.has(state) && email) {
             bounce += 1;
             out.suppressions.push({ listKey: 'bounce', email, reason: `Email en échec (lemlist, « ${c.name} »)`, externalRef: `lemlist:bounce:${email}` });
@@ -94,6 +97,7 @@ export const lemlistAdapter: ConnectorAdapter = {
       }
       out.ownedLists.push('en_sequence');
       out.knownEmails = [...known.values()];
+      out.deliveredEmails = [...deliveredEmails];
       out.notes.push(`${all.length} campagne(s) lue(s) : ${known.size} email(s) avec FINESS, ${inSeq} lead(s) en séquence, ${notInt} « pas intéressé », ${bounce} email(s) en échec.`);
     }
 

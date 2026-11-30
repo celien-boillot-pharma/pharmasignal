@@ -138,6 +138,8 @@ export interface SyncOutput {
   orgFacts?: OrgFact[];
   /** Emails known to belong to a pharmacy (stored as non decision-maker contacts). */
   knownEmails?: KnownEmail[];
+  /** Emails proven deliverable by an engagement (opened, clicked, replied, interested) → contacts marked « valid ». */
+  deliveredEmails?: string[];
   read: number;
   notes: string[];
 }

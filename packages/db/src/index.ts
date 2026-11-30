@@ -26,3 +26,4 @@ export * from './auto-service.js';
 export * from './test-artifacts.js';
 export * from './proximity-service.js';
 export * from './identity-service.js';
+export * from './email-check-service.js';

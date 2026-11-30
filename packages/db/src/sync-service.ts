@@ -10,6 +10,7 @@ import { connectors, contacts, credentials, fieldProvenance, identityMatches, li
 import { closeSimulatorSequences, rebuildMeetingFreeze } from './inbound-service.js';
 import { runEnabledScenarios } from './scenario-service.js';
 import { autoResolvePendingMatches, emailDomain, emailOwners } from './identity-service.js';
+import { checkContactEmails, markDeliveredEmails } from './email-check-service.js';
 import { refreshPartnerProximity } from './proximity-service.js';
 
 /**
@@ -245,6 +246,7 @@ export async function applySyncOutput(db: Db, source: string, out: SyncOutput, n
     for (const w of wanted.values()) if (!byEmail.has(w.k.email.toLowerCase())) byEmail.set(w.k.email.toLowerCase(), w.orgId);
     stats.contactsCreated += rows.length;
   }
+  if (out.deliveredEmails?.length) stats.contactsUpdated += await markDeliveredEmails(db, out.deliveredEmails, now);
 
   // 2a. Meetings (Calendly) — upsert by booking id; a previously reviewed attachment is kept if nothing matches now.
   for (const m of meetingFacts) {
@@ -537,6 +539,11 @@ export async function runConnectorSync(db: Db, key: string, opts: { masterKey: s
     // nothing skips this heavy part: the next regular cycle does it anyway.
     const changed = stats.meetingsUpserted + stats.signalsCreated + stats.suppressionsAdded + stats.removed + stats.organizationsCreated + stats.organizationsUpdated + stats.contactsCreated > 0;
     if (changed || key !== 'calendly') {
+      // Contacts may have changed: free email checks (syntax, mail domain, our bounces), domain verdicts cached 30 days.
+      if (['rpps', 'hubspot', 'lemlist'].includes(key)) {
+        const ec = await checkContactEmails(db);
+        if (ec.invalid) out.notes.push(`Emails : ${ec.invalid} marqué(s) invalide(s) (syntaxe, domaine sans messagerie ou bounce).`);
+      }
       const auto = await autoResolvePendingMatches(db);
       if (auto.byEmail + auto.byDomain) out.notes.push(`Revue d’identité : ${auto.byEmail + auto.byDomain} rattachement(s) automatique(s) (${auto.byEmail} par email connu, ${auto.byDomain} par domaine).`);
       await runEnabledRules(db);

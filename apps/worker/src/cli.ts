@@ -3,11 +3,12 @@
  * The pg-boss scheduler (4 h cycle, connectors) arrives in phase 2; these commands are what its jobs will call.
  */
 import { sql } from 'drizzle-orm';
-import { autoResolvePendingMatches, createDb, pendingMatchCount, recomputeScores, refreshPartnerProximity, scores } from '@pg/db';
+import { autoResolvePendingMatches, checkContactEmails, createDb, pendingMatchCount, recomputeScores, refreshPartnerProximity, scores } from '@pg/db';
 
 const COMMANDS: Record<string, string> = {
   'score:recompute': 'Recalcule le score de toutes les officines avec la configuration active.',
   'score:snapshot': 'Écrit l’instantané quotidien des scores dans score_history.',
+  'emails:check': 'Vérifie gratuitement les emails des contacts (syntaxe, domaine capable de recevoir du courrier, bounces).',
   'identity:auto': 'Rattache automatiquement la revue d’identité (emails connus, domaines propres à une officine), puis recalcule les scores.',
   'network:refresh': 'Recalcule les partenaires à proximité (et leurs signaux), puis les scores. Tourne aussi à chaque cycle de synchro.',
   help: 'Affiche cette aide.',
@@ -30,6 +31,11 @@ try {
         on conflict (organization_id, day) do update set fit = excluded.fit, intent = excluded.intent,
           total = excluded.total, temperature = excluded.temperature, config_version = excluded.config_version`);
       console.log(`Instantané écrit (${res.rowCount ?? 0} lignes).`);
+      break;
+    }
+    case 'emails:check': {
+      const r = await checkContactEmails(db);
+      console.log(`${r.domainsChecked} domaine(s) vérifié(s), ${r.deadDomains} sans messagerie, ${r.invalid} email(s) marqué(s) invalide(s).`);
       break;
     }
     case 'identity:auto': {

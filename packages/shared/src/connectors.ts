@@ -255,6 +255,8 @@ export const lemlistConfigSchema = z.object({
   notInSequenceStates: z.array(z.string()).default(['emailsBounced', 'emailsFailed', 'entityUnsubscribed', 'emailsUnsubscribed']),
   notInterestedStates: z.array(z.string()).default(['emailsNotInterested', 'linkedinNotInterested']),
   bouncedStates: z.array(z.string()).default(['emailsBounced']),
+  /** States proving the mailbox exists (an engagement was recorded). */
+  deliveredStates: z.array(z.string()).default(['emailsOpened', 'emailsClicked', 'emailsReplied', 'emailsInterested', 'emailsNotInterested']),
   syncSequences: z.boolean().default(true),
 });
 export type LemlistConfig = z.infer<typeof lemlistConfigSchema>;
