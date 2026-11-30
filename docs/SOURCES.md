@@ -20,7 +20,7 @@
 | Google Places (New) | ✅ (CGU bloquantes) | Clé API | ≈ 255-380 $/mois + 480 $ au départ | — | — | **Interdit sur une carte non Google (MapLibre)** ; seul `place_id` peut être stocké. |
 | Contours / géocodage | ⚠️ | Libre | Gratuit | — | — | IGN Admin Express COG-CARTO 2026 pour la carte ; géocodage Géoplateforme 50 req/s, CSV en masse. |
 | Veille web | ⚠️ | Clé API | Brave ≈ 5 $ / 1 000 req | — | — | Google CSE ferme le 01/01/2027, Bing retiré. Brave = option principale. |
-| HubSpot | ⚠️ | Token (private app legacy ou app de projet) | Selon plan | Search `hs_lastmodifieddate` | Oui (signature v3) | **Plus de création de private apps depuis le 26/10/2026.** Utiliser une app de projet (distribution privée) pour avoir les webhooks. Search : 5 req/s, 10 000 résultats max. Pas de webhook « meeting ». |
+| HubSpot | ⚠️ | **Clé de service** (Bearer), ou private app legacy existante | Selon plan | Search `hs_lastmodifieddate` | Oui (signature v3) | **Plus de création de private apps depuis le 26/10/2026.** Utiliser une app de projet (distribution privée) pour avoir les webhooks. Search : 5 req/s, 10 000 résultats max. Pas de webhook « meeting ». |
 | Brevo | ⚠️ | Clé API (accès total) ou OAuth M2M lecture | Selon plan | `modifiedSince` | Oui, **sans HMAC** | Statistiques limitées à 90 jours, quotas horaires bas sur `/smtp`. |
 | Calendly | ✅ | PAT à scopes | Webhooks sur tous les plans | Non (par fenêtre de dates) | Oui, signés | 50 req/min en Free, 500 sur les plans payants. |
 | Airtable | ✅ | PAT à scopes, limité à une base | Quota mensuel selon plan | `LAST_MODIFIED_TIME()` | Oui (expirent à 7 j) | 1 000 appels/mois en Free : vérifier le plan. |
@@ -37,7 +37,7 @@
 3. **NAF 2025** : stocker le NAF avec sa nomenclature (`naf_code`, `naf_version`) et accepter 47.73Z **et** 47.73Y dès la phase 2.
 4. **CA souvent confidentiel** : la règle « CA inconnu = 10 pts » est confirmée comme indispensable. Proposition : signal Fit séparé « comptes confidentiels ».
 5. **Webhooks sans signature** (lemlist, Brevo) : token secret long dans l'URL + secret dans le corps (lemlist) + filtrage IP (Brevo) + **re-lecture par l'API avant toute action critique**. Exemple : un webhook « désinscrit » est confirmé par `GET /unsubscribes` avant d'être propagé, ou appliqué immédiatement par prudence car l'exclusion est sans risque.
-6. **HubSpot** : créer dès maintenant une **app de projet en distribution privée** (CLI HubSpot), ou réutiliser une private app existante.
+6. **HubSpot** : créer une **clé de service** (Paramètres > Intégrations > Clés de service) avec les 3 scopes de lecture `crm.objects.companies.read`, `crm.objects.deals.read`, `crm.schemas.companies.read`. Elle suffit, car l'outil lit HubSpot par relevé toutes les 4 h. Il ne faudra une app de projet que si l'on veut un jour les webhooks HubSpot, que les clés de service ne gèrent pas.
 7. **Google Places** : incompatible avec la carte MapLibre et avec le stockage du statut. On le garde au mieux comme vérification ponctuelle à l'écran de la fiche, sinon on le remplace par les sources ouvertes (SIRENE, FINESS, BODACC radiation).
 8. **France Travail** : la phase 4.3 devient **conditionnelle** à l'obtention d'un accès.
 9. **lemlist Watch Lists** : la phase 8.1 est faisable directement par API et webhook. Le risque planning est levé.

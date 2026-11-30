@@ -61,7 +61,7 @@ export const CONNECTOR_CATALOG: readonly ConnectorCatalogEntry[] = [
     feeds: ['Blacklist « Clients actifs »', 'Blacklist « Anciens clients »', 'Blacklist « En cours commercial »', 'Lien officine ↔ fiche HubSpot'],
     scopes: ['crm.objects.companies.read', 'crm.objects.deals.read', 'crm.schemas.companies.read'],
     docsUrl: 'https://developers.hubspot.com/docs/api-reference/crm-companies-v3/guide',
-    fields: [{ key: 'token', label: 'Jeton d’accès (app privée ou app de projet)', type: 'secret', required: true, placeholder: 'pat-eu1-…', help: 'Créez une app avec uniquement les scopes de lecture listés ci-dessous.' }],
+    fields: [{ key: 'token', label: 'Clé de service HubSpot', type: 'secret', required: true, help: 'HubSpot → Paramètres → Intégrations → Clés de service → Créer : ajoutez uniquement les scopes de lecture listés ci-dessous (les applications privées héritées ne sont plus créables).' }],
     defaultCron: '0 */4 * * *',
   },
   {
