@@ -29,3 +29,4 @@ export * from './identity-service.js';
 export * from './email-check-service.js';
 export * from './reference-lists.js';
 export * from './crosssell-service.js';
+export * from './groupement-service.js';

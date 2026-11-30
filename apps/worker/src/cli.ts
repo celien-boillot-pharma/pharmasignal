@@ -3,7 +3,7 @@
  * The pg-boss scheduler (4 h cycle, connectors) arrives in phase 2; these commands are what its jobs will call.
  */
 import { sql } from 'drizzle-orm';
-import { autoResolvePendingMatches, checkContactEmails, createDb, pendingMatchCount, recomputeScores, refreshPartnerProximity, scores } from '@pg/db';
+import { autoResolvePendingMatches, checkContactEmails, createDb, pendingMatchCount, recomputeScores, refreshPartnerProximity, scores, syncCrossSell, syncGroupements } from '@pg/db';
 
 const COMMANDS: Record<string, string> = {
   'score:recompute': 'Recalcule le score de toutes les officines avec la configuration active.',
@@ -11,6 +11,7 @@ const COMMANDS: Record<string, string> = {
   'emails:check': 'Vérifie gratuitement les emails des contacts (syntaxe, domaine capable de recevoir du courrier, bounces).',
   'identity:auto': 'Rattache automatiquement la revue d’identité (emails connus, domaines propres à une officine), puis recalcule les scores.',
   'network:refresh': 'Recalcule les partenaires à proximité (et leurs signaux), puis les scores. Tourne aussi à chaque cycle de synchro.',
+  'clients:sync': 'Relit Airtable (lecture seule) : cross-sell Exp-Easy puis santé des groupements (≈ 2 min).',
   help: 'Affiche cette aide.',
 };
 
@@ -49,6 +50,15 @@ try {
       const r = await refreshPartnerProximity(db);
       const n = await recomputeScores(db);
       console.log(`${r.partners} partenaires · ${r.pharmaciesWithPartners} officines avec au moins un partenaire à moins de ${r.radiusKm} km · ${r.newPartners} nouveau(x) partenaire(s)${r.bulkImport ? ' (import massif : photo sans signal)' : ''} · ${r.signalsCreated} signal(aux) créé(s) · ${n} scores recalculés en ${Date.now() - t0} ms.`);
+      break;
+    }
+    case 'clients:sync': {
+      const key = process.env.MASTER_KEY;
+      if (!key) throw new Error('MASTER_KEY manquant.');
+      const x = await syncCrossSell(db, key);
+      console.log(`Cross-sell : ${x.clients} clients, ${x.prioritaires} prioritaires.`);
+      const g = await syncGroupements(db, key);
+      console.log(`Groupements : ${g.groupements} lus · ${g.action} action commerciale · ${g.aSurveiller} à surveiller · ${g.sain} sains.`);
       break;
     }
     default:

@@ -38,3 +38,4 @@ export function adapterFor(key: string): ConnectorAdapter | null {
   );
 }
 export { airtableAuth } from './airtable.js';
+export * from './groupement-airtable.js';

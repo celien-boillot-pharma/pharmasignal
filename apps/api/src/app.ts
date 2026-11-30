@@ -13,6 +13,7 @@ import { authRoutes } from './routes/auth.js';
 import { insightRoutes } from './routes/insights.js';
 import { organizationRoutes } from './routes/organizations.js';
 import { crossSellRoutes } from './routes/crosssell.js';
+import { groupementRoutes } from './routes/groupements.js';
 import { scoringRoutes } from './routes/scoring.js';
 import { listRoutes } from './routes/lists.js';
 import { pushRoutes } from './routes/pushes.js';
@@ -78,6 +79,7 @@ export async function buildApp(env: Env, db: Db, opts: { logger?: boolean; login
   await app.register(scenarioRoutes, { env });
   await app.register(enrichmentRoutes, { env });
   await app.register(crossSellRoutes, { env });
+  await app.register(groupementRoutes, { env });
 
   return app;
 }

@@ -78,6 +78,13 @@
       "when": 1796051391555,
       "tag": "0010_crosssell",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796054406462,
+      "tag": "0011_groupement_health",
+      "breakpoints": true
     }
   ]
 }

@@ -675,3 +675,31 @@ export const crosssellAccounts = pgTable(
   },
   (t) => [uniqueIndex('crosssell_airtable_uq').on(t.airtableRecordId), index('crosssell_score_idx').on(t.score)],
 );
+
+/** Groupement health (ADR 0016): partner groupements read from Airtable (read only), scored; follow-up kept here. */
+export const groupementHealth = pgTable(
+  'groupement_health',
+  {
+    id: id(),
+    airtableRecordId: text('airtable_record_id').notNull(),
+    name: text('name').notNull(),
+    comment: text('comment'),
+    metrics: jsonb('metrics').notNull(),
+    /** Our pharmacies in the groupement, with their state (active / ralenti / endormie / jamais) for the drill-down. */
+    pharmacies: jsonb('pharmacies').notNull().default([]),
+    score: integer('score').notNull().default(50),
+    tier: text('tier', { enum: ['action', 'a_surveiller', 'sain', 'petit'] }).notNull().default('petit'),
+    alerts: jsonb('alerts').notNull().default([]),
+    explanation: jsonb('explanation').notNull().default([]),
+    action: text('action'),
+    potential: integer('potential'),
+    followUp: text('follow_up', { enum: ['contacte', 'plan_action', 'ras'] }),
+    followUpNote: text('follow_up_note'),
+    followUpBy: uuid('follow_up_by').references(() => users.id),
+    followUpAt: timestamp('follow_up_at', { withTimezone: true }),
+    syncedAt: timestamp('synced_at', { withTimezone: true }).notNull().defaultNow(),
+    removedAt: timestamp('removed_at', { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex('groupement_health_airtable_uq').on(t.airtableRecordId), index('groupement_health_score_idx').on(t.score)],
+);

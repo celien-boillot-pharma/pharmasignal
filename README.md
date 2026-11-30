@@ -52,6 +52,7 @@ Docker Compose, avec Postgres 16, l'API, le worker, Caddy (HTTPS automatique) et
 | `pnpm cli emails:check` | vérifie gratuitement les emails (syntaxe, domaine de messagerie, bounces) |
 | `pnpm cli identity:auto` | rattache automatiquement la revue d'identité (emails connus, domaines propres à une officine) |
 | `pnpm cli network:refresh` | recalcule les partenaires à proximité, leurs signaux, puis les scores (tourne aussi à chaque cycle) |
+| `pnpm cli clients:sync` | relit Airtable en lecture seule : cross-sell Exp-Easy puis santé des groupements (≈ 2 min) |
 | `pnpm --filter @pg/db db:generate` | génère une migration après modification de `packages/db/src/schema.ts` |
 
 ## Structure

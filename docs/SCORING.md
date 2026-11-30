@@ -263,3 +263,19 @@ Officine ouverte il y a 25 jours, peu de données.
 2. **Chaque modification de réglage crée une nouvelle version**. Avant d'activer, l'outil montre l'impact (« 312 officines changeraient de température »).
 3. **Backtest** : une fois quelques mois d'historique accumulés, l'outil mesure pour chaque signal le **lift** : taux de RDV des officines qui ont eu ce signal ÷ taux de RDV moyen. Un lift de 3 veut dire que ce signal triple les chances de RDV.
 4. L'écran **Recommandations** propose de nouveaux poids à partir de ces mesures. **Un humain les approuve toujours** : rien n'est modifié automatiquement.
+
+## 9. Santé des groupements (onglet « Santé des groupements »)
+
+Une autre question que le score des officines : **nos groupements partenaires vont-ils bien ?** (détails dans l'ADR 0016).
+
+- Chaque groupement part de **50 points**. Les signaux ajoutent ou retirent des points, chacun avec le chiffre du groupement et une phrase qui explique pourquoi il compte.
+- **Dynamique des dons** : le dernier trimestre est comparé au précédent, puis au **groupement médian**. Exemple : si tous les groupements progressent de 39 % à cause de la saison, un groupement qui stagne à −2 % perd 10 points. Une vraie chute (−15 % ou pire) lève une alerte.
+- **Activité** : part des pharmacies qui ont donné dans les 90 derniers jours, pharmacies endormies (plus de 6 mois sans don), jamais donné, nouvelles pharmacies.
+- **Contrat RFA** : un contrat qui se termine dans moins de 90 jours sans renouvellement lève une alerte.
+- **Risques** : trop dépendant de 3 pharmacies, pharmacies mécontentes, factures en retard, pharmacies marquées « A contacter ».
+- **Lecture** :
+  - 🟢 Sain : 60 et plus ;
+  - 🟠 À surveiller : de 40 à 59 ;
+  - 🔴 Action commerciale : moins de 40 ou une alerte ;
+  - Petit groupement : moins de 3 pharmacies chez nous, pas d'alerte.
+

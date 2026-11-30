@@ -146,6 +146,11 @@ describe.skipIf(!hasDb)('API (integration, local dev DB)', () => {
     expect(secret.statusCode).toBe(403);
     expect((await app.inject({ method: 'POST', url: '/api/connectors/hubspot/run', headers: h })).statusCode).toBe(403);
     expect((await app.inject({ method: 'DELETE', url: '/api/admin/demo-data', headers: h, payload: { confirm: 'SUPPRIMER' } })).statusCode).toBe(403);
+    // Groupement health: readers see it, never sync, follow up or export.
+    expect((await app.inject({ method: 'GET', url: '/api/groupements', headers: h })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'POST', url: '/api/groupements/sync', headers: h })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'PATCH', url: '/api/groupements/00000000-0000-0000-0000-000000000000', headers: h, payload: { followUp: 'ras' } })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'GET', url: '/api/groupements/export.csv', headers: h })).statusCode).toBe(403);
   });
 
   it('requires the typed confirmation to purge demo data', async () => {

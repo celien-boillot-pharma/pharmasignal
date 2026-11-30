@@ -256,7 +256,7 @@ function ScoreBadge({ score, tier }: { score: number; tier: Tier }) {
 }
 
 /** « 0233371918 » → « 02 33 37 19 18 »; « +33233371918 » → « +33 2 33 37 19 18 ». Anything else unchanged. */
-const formatPhone = (p: string): string => {
+export const formatPhone = (p: string): string => {
   const d = p.replace(/[^\d+]/g, '');
   if (/^0\d{9}$/.test(d)) return d.replace(/(\d{2})(?=\d)/g, '$1 ').trim();
   if (/^\+33\d{9}$/.test(d)) return `+33 ${d.slice(3, 4)} ${d.slice(4).replace(/(\d{2})(?=\d)/g, '$1 ')}`.trim();

@@ -8,3 +8,4 @@ export * from './personalization.js';
 export * from './connectors.js';
 export * from './scenarios.js';
 export * from './crosssell.js';
+export * from './groupement-health.js';
