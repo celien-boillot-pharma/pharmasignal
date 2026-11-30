@@ -3,11 +3,12 @@
  * The pg-boss scheduler (4 h cycle, connectors) arrives in phase 2; these commands are what its jobs will call.
  */
 import { sql } from 'drizzle-orm';
-import { createDb, recomputeScores, scores } from '@pg/db';
+import { createDb, recomputeScores, refreshPartnerProximity, scores } from '@pg/db';
 
 const COMMANDS: Record<string, string> = {
   'score:recompute': 'Recalcule le score de toutes les officines avec la configuration active.',
   'score:snapshot': 'Écrit l’instantané quotidien des scores dans score_history.',
+  'network:refresh': 'Recalcule les partenaires à proximité (et leurs signaux), puis les scores. Tourne aussi à chaque cycle de synchro.',
   help: 'Affiche cette aide.',
 };
 
@@ -28,6 +29,13 @@ try {
         on conflict (organization_id, day) do update set fit = excluded.fit, intent = excluded.intent,
           total = excluded.total, temperature = excluded.temperature, config_version = excluded.config_version`);
       console.log(`Instantané écrit (${res.rowCount ?? 0} lignes).`);
+      break;
+    }
+    case 'network:refresh': {
+      const t0 = Date.now();
+      const r = await refreshPartnerProximity(db);
+      const n = await recomputeScores(db);
+      console.log(`${r.partners} partenaires · ${r.pharmaciesWithPartners} officines avec au moins un partenaire à moins de ${r.radiusKm} km · ${r.signalsCreated} nouveau(x) signal(aux) · ${n} scores recalculés en ${Date.now() - t0} ms.`);
       break;
     }
     default:
