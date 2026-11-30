@@ -33,6 +33,10 @@ pnpm dev:worker     # synchronisations planifiées des connecteurs (lecture seul
 
 Connexion : `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`, à lire dans votre fichier `.env`.
 
+## Mise en production (serveur Medigreen)
+
+Docker Compose, avec Postgres 16, l'API, le worker, Caddy (HTTPS automatique) et n8n en option. Le dossier `infra/` contient tout, et la procédure complète est dans [`docs/RUNBOOK.md`](docs/RUNBOOK.md) : installation, reprise des données, mise à jour, retour arrière, sauvegardes chiffrées et test de restauration, premier envoi lemlist contrôlé.
+
 ## Commandes
 
 | Commande | Rôle |
