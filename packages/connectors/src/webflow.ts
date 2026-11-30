@@ -92,7 +92,7 @@ export const webflowAdapter: ConnectorAdapter = {
       const forms = groupForms(res.forms);
       return { ok: true, message: `Connecté : ${forms.length} formulaires distincts (${forms.filter((f) => f.role === 'simulator').length} simulateur, ${forms.filter((f) => f.role === 'contact').length} contact).`, discovered: { forms } };
     } catch (e) {
-      const msg = e instanceof ConnectorHttpError && (e.status === 401 || e.status === 403) ? 'Token refusé ou scope forms:read manquant.' : e instanceof ConnectorHttpError && e.status === 404 ? 'Site introuvable pour ce token.' : (e as Error).message;
+      const msg = e instanceof ConnectorHttpError && e.status === 401 ? 'Jeton refusé par Webflow (401) : il est invalide, révoqué ou ce n’est pas un jeton de site. Générez-en un nouveau dans Site settings → Apps & integrations → API access.' : e instanceof ConnectorHttpError && e.status === 403 ? 'Jeton valide mais sans le droit Forms : Read (403). Régénérez-le avec Forms en lecture.' : e instanceof ConnectorHttpError && e.status === 404 ? 'Site introuvable pour ce token.' : (e as Error).message;
       return { ok: false, message: msg };
     }
   },
