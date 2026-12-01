@@ -47,8 +47,7 @@ export const brevoAdapter: ConnectorAdapter = {
         discovered: { lists: lists.lists.map((l) => ({ id: l.id, name: l.name, size: l.uniqueSubscribers ?? null })) },
       };
     } catch (e) {
-      const msg = e instanceof ConnectorHttpError && e.status === 401 ? 'Clé API refusée (401).' : (e as Error).message;
-      return { ok: false, message: msg };
+      return { ok: false, message: brevoAuthHint(e, ctx.secrets.apiKey) };
     }
   },
   async run(ctx) {
@@ -114,3 +113,28 @@ export const brevoAdapter: ConnectorAdapter = {
     return { ...out, nextCursor: maxModified ? { modifiedSince: maxModified } : (ctx.cursor ?? null) };
   },
 };
+
+/**
+ * Turns a Brevo refusal into an actionable French message. The two usual causes of a 401 with a key that « works »:
+ * Brevo's « Adresses IP autorisées » protection (new IPs are blocked until approved in Brevo), and an SMTP key
+ * (`xsmtpsib-…`) pasted instead of an API key (`xkeysib-…`). Brevo's own reason is kept; the key is never echoed.
+ */
+export function brevoAuthHint(e: unknown, key: string | undefined): string {
+  if (!(e instanceof ConnectorHttpError) || (e.status !== 401 && e.status !== 403)) return (e as Error).message;
+  const k = (key ?? '').trim();
+  const reason = /—\s*(.*)$/.exec(e.message)?.[1] ?? '';
+  const brevoSays = (() => {
+    try {
+      return (JSON.parse(reason) as { message?: string }).message ?? reason;
+    } catch {
+      return reason;
+    }
+  })();
+  if (k.startsWith('xsmtpsib-'))
+    return 'C’est une clé SMTP (xsmtpsib-…), pas une clé API. Dans Brevo : Paramètres → SMTP & API → onglet « Clés API » → « Générer une nouvelle clé API » (elle commence par xkeysib-).';
+  if (/ip/i.test(brevoSays))
+    return `Brevo bloque l’adresse IP du serveur (« ${brevoSays} »). Dans Brevo : Paramètres → Sécurité → Adresses IP autorisées, autorisez l’IP indiquée (ou désactivez le blocage), puis retestez.`;
+  if (k && !k.startsWith('xkeysib-'))
+    return `Clé refusée (${e.status}) : une clé API Brevo commence par « xkeysib- ». Vérifiez que vous avez copié la clé API (Paramètres → SMTP & API → Clés API).${brevoSays ? ` Brevo : « ${brevoSays} »` : ''}`;
+  return `Clé API refusée (${e.status})${brevoSays ? ` — Brevo : « ${brevoSays} »` : ''}. Causes fréquentes : adresse IP non autorisée (Paramètres → Sécurité → Adresses IP autorisées) ou clé désactivée.`;
+}

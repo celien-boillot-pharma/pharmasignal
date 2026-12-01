@@ -694,3 +694,17 @@ describe('Cross-sell Exp-Easy — Airtable read (clients only, GET only)', () =>
     expect(urls[0]).toContain(`fields%5B%5D=${XT.clients.f.siren}`);
   });
 });
+
+describe('brevo auth hints', async () => {
+  const { brevoAuthHint } = await import('../src/brevo.js');
+  const { ConnectorHttpError } = await import('../src/http.js');
+  const err = (body: string) => new ConnectorHttpError(401, `HTTP 401 sur api.brevo.com — ${body}`);
+  it('explains the usual causes without echoing the key', () => {
+    expect(brevoAuthHint(err('{"message":"Key not found","code":"unauthorized"}'), 'xsmtpsib-abc')).toMatch(/clé SMTP/);
+    const ip = brevoAuthHint(err('{"message":"We have detected you are using an unrecognised IP address 1.2.3.4","code":"unauthorized"}'), 'xkeysib-secret123');
+    expect(ip).toMatch(/Adresses IP autorisées/);
+    expect(ip).toContain('1.2.3.4');
+    expect(ip).not.toContain('secret123');
+    expect(brevoAuthHint(err('{"message":"Key not found"}'), 'abc')).toMatch(/xkeysib-/);
+  });
+});
