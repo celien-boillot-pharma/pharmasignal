@@ -5,6 +5,9 @@ allowBuilds:
   "@node-rs/argon2": true
   embedded-postgres: true
   "@embedded-postgres/darwin-arm64": true
+  # Local dev database only: never needed on Vercel or in Docker (Linux), so its install script is not run there.
+  "@embedded-postgres/linux-x64": false
+  "@embedded-postgres/linux-arm64": false
   esbuild: true
 overrides:
   pg: 8.16.3
