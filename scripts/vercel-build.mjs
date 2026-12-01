@@ -73,6 +73,17 @@ writeFileSync(
     {
       version: 3,
       routes: [
+        // Security headers on every response (the API adds its own through @fastify/helmet). CSP: see ADR 0017.
+        {
+          src: '^/(.*)$',
+          headers: {
+            'X-Frame-Options': 'DENY',
+            'X-Content-Type-Options': 'nosniff',
+            'Referrer-Policy': 'strict-origin-when-cross-origin',
+            'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+          },
+          continue: true,
+        },
         { src: '^/api(?:/.*)?$', dest: '/api' },
         { src: '^/health$', dest: '/api' },
         { handle: 'filesystem' },
