@@ -80,3 +80,17 @@ Fonctionnement : l'API vérifie la signature (HMAC-SHA256 sur le corps brut, tol
 
 - La durée bloquée se règle dans **Connecteurs → Brevo → Durée de la séquence de relance** (8 j par défaut). Si l'automation Brevo change (nombre d'emails, délais), il faut l'ajuster.
 - Recommandé : ajouter dans Brevo une condition de sortie « RDV pris » à l'automation, pour ne plus relancer quelqu'un qui a déjà réservé.
+
+## Supabase + Vercel (ADR 0017)
+
+1. **Migrations sur Supabase** (depuis le Mac), avec l'URI du pooler en mode *session* (Supabase → Connect) :
+   `cd packages/db && DATABASE_URL="$SUPABASE_DATABASE_URL" npx tsx scripts/migrate.ts`
+2. **Copie initiale** (une seule fois, la cible doit être vide) :
+   `cd packages/db && SOURCE_DATABASE_URL="$DATABASE_URL" TARGET_DATABASE_URL="$SUPABASE_DATABASE_URL" npx tsx scripts/copy-data.ts`
+3. **Vercel** : importer le dépôt GitHub, avec comme *Root Directory* la racine du dépôt. `vercel.json` donne les commandes d'installation et de build. Variables à saisir dans Vercel → Settings → Environment Variables :
+   - `DATABASE_URL` : URI du pooler Supabase en mode *transaction* (port 6543) ;
+   - `MASTER_KEY` et `MASTER_KEY_ID` : **identiques** au `.env` du Mac ;
+   - `NODE_ENV=production`, `WEB_ORIGIN=https://<projet>.vercel.app`, `PG_POOL_MAX=3` ;
+   - `LEMLIST_DRY_RUN=true`, `HUBSPOT_WRITE_DRY_RUN=true`, `AUTO_PUSH_ENABLED=false`.
+4. **Avant chaque mise en production qui ajoute une migration** : relancer l'étape 1, **puis** pousser sur GitHub (Vercel redéploie tout seul).
+5. **Build en local** pour vérifier : `node scripts/vercel-build.mjs` produit `.vercel/output` (ignoré par git).

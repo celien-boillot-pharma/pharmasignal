@@ -16,3 +16,6 @@ apps/web/e2e-audit/
 .env.production
 infra/.env
 infra/backups/
+
+# Vercel build output
+.vercel

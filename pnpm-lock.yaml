@@ -264,6 +264,9 @@ importers:
       '@types/node':
         specifier: 22.19.1
         version: 22.19.1
+      esbuild:
+        specifier: 0.25.12
+        version: 0.25.12
       tsx:
         specifier: 4.20.6
         version: 4.20.6

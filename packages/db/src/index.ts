@@ -8,7 +8,8 @@ export type Db = NodePgDatabase<typeof schema>;
 
 export function createDb(url = process.env.DATABASE_URL): { db: Db; pool: pg.Pool } {
   if (!url) throw new Error('DATABASE_URL is not set (copy .env.example to .env or run `pnpm setup`)');
-  const pool = new pg.Pool({ connectionString: url, max: 10 });
+  // Small pools on Vercel / Supabase (PG_POOL_MAX), 10 elsewhere.
+  const pool = new pg.Pool({ connectionString: url, max: Number(process.env.PG_POOL_MAX ?? 10) || 10 });
   return { db: drizzle(pool, { schema, casing: 'snake_case' }), pool };
 }
 export * from './scoring-service.js';
