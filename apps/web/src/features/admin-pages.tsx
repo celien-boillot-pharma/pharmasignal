@@ -1,9 +1,10 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Lock, UserPlus } from 'lucide-react';
+import { KeyRound, Lock, UserPlus } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { ROLE_LABELS, ROLES } from '@pg/shared';
 import { Badge, Button, Card, Dialog, EmptyState, ErrorState, Input, Label, PageHeader, Pagination, Select, Skeleton, useToast } from '@/components/ui';
 import { useAuth } from '@/features/auth';
+import { ResetPasswordDialog } from '@/features/password';
 import { OrgLink } from '@/features/organizations';
 import { RulesSection } from '@/features/rules';
 import { api } from '@/lib/api';
@@ -128,6 +129,7 @@ export function AdminPage() {
   const qc = useQueryClient();
   const toast = useToast();
   const [creating, setCreating] = useState(false);
+  const [resetting, setResetting] = useState<UserRow | null>(null);
   const [form, setForm] = useState({ email: '', name: '', role: 'growth' as Role, password: '' });
   const [auditPage, setAuditPage] = useState(1);
   const usersQ = useQuery({ queryKey: ['users'], queryFn: () => api<UserRow[]>('/api/admin/users') });
@@ -185,6 +187,9 @@ export function AdminPage() {
                     {u.lockedUntil && new Date(u.lockedUntil) > new Date() && (
                       <Button size="sm" variant="ghost" onClick={() => update.mutate({ id: u.id, unlock: true })}><Lock size={12} /> Déverrouiller</Button>
                     )}
+                    {u.id !== me.id && u.isActive && (
+                      <Button size="sm" variant="ghost" onClick={() => setResetting(u)}><KeyRound size={12} /> Mot de passe</Button>
+                    )}
                     {u.id !== me.id && (
                       <Button size="sm" variant="ghost" onClick={() => update.mutate({ id: u.id, isActive: !u.isActive })}>{u.isActive ? 'Désactiver' : 'Réactiver'}</Button>
                     )}
@@ -217,6 +222,7 @@ export function AdminPage() {
           <Button size="sm" variant="ghost" disabled={(auditQ.data?.rows.length ?? 0) < 25} onClick={() => setAuditPage(auditPage + 1)}>Plus anciens</Button>
         </div>
       </Card>
+      <ResetPasswordDialog user={resetting} onClose={() => { setResetting(null); qc.invalidateQueries({ queryKey: ['users'] }); }} />
       <Dialog
         open={creating}
         onOpenChange={setCreating}

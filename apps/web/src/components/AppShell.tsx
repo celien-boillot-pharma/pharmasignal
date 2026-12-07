@@ -11,6 +11,7 @@ import {
   Gauge,
   HeartPulse,
   Keyboard,
+  KeyRound,
   LayoutDashboard,
   Leaf,
   ListFilter,
@@ -34,6 +35,7 @@ import {
 import { useEffect, useState } from 'react';
 import { ROLE_LABELS } from '@pg/shared';
 import { useAuth } from '@/features/auth';
+import { ChangePasswordDialog } from '@/features/password';
 import { api } from '@/lib/api';
 import type { OrgRow, Page } from '@/lib/types';
 import { cn, fmtAgo } from '@/lib/utils';
@@ -216,6 +218,7 @@ export function AppShell() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [pwdOpen, setPwdOpen] = useState(false);
   const path = useRouterState({ select: (s) => s.location.pathname });
   const navigate = useNavigate();
 
@@ -277,6 +280,7 @@ export function AppShell() {
         <MenuLabel>{me.email}</MenuLabel>
         <MenuItem onSelect={toggle}>{dark ? <Sun size={14} /> : <Moon size={14} />} Thème {dark ? 'clair' : 'sombre'}</MenuItem>
         <MenuItem onSelect={() => setHelpOpen(true)} shortcut="?"><Keyboard size={14} /> Raccourcis clavier</MenuItem>
+        <MenuItem onSelect={() => setPwdOpen(true)}><KeyRound size={14} /> Changer mon mot de passe</MenuItem>
         {can('admin') && <MenuItem onSelect={() => navigate({ to: '/admin' })}><Shield size={14} /> Administration</MenuItem>}
         <MenuSeparator />
         <MenuItem onSelect={logout}><LogOut size={14} /> Se déconnecter</MenuItem>
@@ -358,6 +362,7 @@ export function AppShell() {
 
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} onHelp={() => setHelpOpen(true)} onTheme={toggle} />
 
+      <ChangePasswordDialog open={pwdOpen} onOpenChange={setPwdOpen} />
       <Dialog open={helpOpen} onOpenChange={setHelpOpen} title="Raccourcis clavier">
         <ul className="divide-y divide-border text-[13px]">
           {SHORTCUTS.map(([k, label]) => (

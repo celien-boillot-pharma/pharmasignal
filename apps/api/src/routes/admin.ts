@@ -219,7 +219,7 @@ export const adminRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app) => {
       config: { auth: ADMINS },
       schema: {
         params: z.object({ id: z.string().uuid() }),
-        body: z.object({ role: z.enum(ROLES).optional(), isActive: z.boolean().optional(), unlock: z.boolean().optional() }),
+        body: z.object({ role: z.enum(ROLES).optional(), isActive: z.boolean().optional(), unlock: z.boolean().optional(), password: passwordSchema.optional() }),
       },
     },
     async (req, reply) => {
@@ -233,12 +233,15 @@ export const adminRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app) => {
         .set({
           ...(req.body.role ? { role: req.body.role } : {}),
           ...(req.body.isActive !== undefined ? { isActive: req.body.isActive } : {}),
-          ...(req.body.unlock ? { failedLoginCount: 0, lockedUntil: null } : {}),
+          ...(req.body.unlock || req.body.password ? { failedLoginCount: 0, lockedUntil: null } : {}),
+          // Admin reset (§11): new hash; every open session of that user is closed below.
+          ...(req.body.password ? { passwordHash: await hash(req.body.password, { algorithm: 2 }) } : {}),
         })
         .where(eq(users.id, req.params.id))
         .returning(publicUser);
-      if (req.body.isActive === false || req.body.role) await app.db.delete(sessions).where(eq(sessions.userId, req.params.id));
-      await app.audit(req, 'user.update', 'user', req.params.id, before, after);
+      if (req.body.isActive === false || req.body.role || req.body.password) await app.db.delete(sessions).where(eq(sessions.userId, req.params.id));
+      // The password itself is never logged: only the fact that it was reset.
+      await app.audit(req, req.body.password ? 'user.password_reset' : 'user.update', 'user', req.params.id, before, after);
       return after;
     },
   );

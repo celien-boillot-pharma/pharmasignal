@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { and, eq, inArray, isNull, like, sql } from 'drizzle-orm';
 import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
-import { connectors, contacts, createDb, credentials, organizations, purgeTestArtifacts, pushItems, suppressionEntries, users, type Db } from '@pg/db';
+import { auditLog, connectors, contacts, createDb, credentials, organizations, purgeTestArtifacts, pushItems, suppressionEntries, users, type Db } from '@pg/db';
 import { createHmac } from 'node:crypto';
 import { meetingChannel } from '../src/routes/meetings.js';
 import { DEFAULT_SCORING_CONFIG } from '@pg/shared';
@@ -121,6 +121,32 @@ describe.skipIf(!hasDb)('API (integration, local dev DB)', () => {
       headers: { cookie: admin.cookie, origin: 'https://evil.example', 'x-csrf-token': admin.csrf },
     });
     expect(badOrigin.statusCode).toBe(403);
+  });
+
+  it('lets an admin reset a password (closing sessions) and a user change their own', async () => {
+    const email = `pwd-${RUN}@example.test`;
+    const adminH = { cookie: admin.cookie, origin, 'x-csrf-token': admin.csrf };
+    const u = (await app.inject({ method: 'POST', url: '/api/admin/users', headers: adminH, payload: { email, name: 'Pwd Test', role: 'reader', password: 'Initial-123456' } })).json<{ id: string }>();
+    const first = await login(email, 'Initial-123456');
+    expect(first.res.statusCode).toBe(200);
+    const userH = { cookie: first.cookie, origin, 'x-csrf-token': first.csrf };
+    // A reader cannot reset anyone's password; a weak password is refused.
+    expect((await app.inject({ method: 'PATCH', url: `/api/admin/users/${u.id}`, headers: userH, payload: { password: 'Another-123456' } })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'PATCH', url: `/api/admin/users/${u.id}`, headers: adminH, payload: { password: 'Test123' } })).statusCode).toBe(400);
+    // Admin reset: the old password and the old session stop working.
+    expect((await app.inject({ method: 'PATCH', url: `/api/admin/users/${u.id}`, headers: adminH, payload: { password: 'Reset-by-admin-42' } })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'GET', url: '/api/auth/me', headers: userH })).statusCode).toBe(401);
+    expect((await login(email, 'Initial-123456')).res.statusCode).toBe(401);
+    const second = await login(email, 'Reset-by-admin-42');
+    expect(second.res.statusCode).toBe(200);
+    const h2 = { cookie: second.cookie, origin, 'x-csrf-token': second.csrf };
+    // Self change: the current password is required.
+    expect((await app.inject({ method: 'POST', url: '/api/auth/password', headers: h2, payload: { current: 'wrong', next: 'Mine-chosen-2026' } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'POST', url: '/api/auth/password', headers: h2, payload: { current: 'Reset-by-admin-42', next: 'Mine-chosen-2026' } })).statusCode).toBe(200);
+    expect((await login(email, 'Mine-chosen-2026')).res.statusCode).toBe(200);
+    const audit = await db.select({ a: auditLog.action }).from(auditLog).where(eq(auditLog.entityId, u.id));
+    expect(audit.map((r) => r.a)).toEqual(expect.arrayContaining(['user.password_reset', 'user.password_change']));
+    await app.inject({ method: 'PATCH', url: `/api/admin/users/${u.id}`, headers: adminH, payload: { isActive: false } });
   });
 
   it('lets admins create users and enforces roles server-side', async () => {

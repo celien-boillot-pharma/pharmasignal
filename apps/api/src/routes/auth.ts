@@ -1,5 +1,5 @@
 import { hash, verify } from '@node-rs/argon2';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, ne, sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { sessions, users } from '@pg/db';
@@ -71,6 +71,26 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
     reply.clearCookie(SESSION_COOKIE, { path: '/' });
     return { ok: true };
   });
+
+  /** Change one's own password (§11): the current one is required; other sessions are closed. */
+  app.post(
+    '/api/auth/password',
+    {
+      config: { auth: ALL, rateLimit: { max: 5, timeWindow: '15 minutes' } },
+      schema: { body: z.object({ current: z.string().min(1).max(200), next: passwordSchema }), response: { 200: z.object({ ok: z.literal(true) }), 400: errorSchema } },
+    },
+    async (req, reply) => {
+      const me = req.user!;
+      const [user] = await app.db.select().from(users).where(eq(users.id, me.id)).limit(1);
+      const ok = await verify(user?.passwordHash ?? DUMMY_HASH, req.body.current).catch(() => false);
+      if (!user || !ok) return reply.code(400).send({ error: 'invalid_current', message: 'Mot de passe actuel incorrect.' });
+      if (req.body.current === req.body.next) return reply.code(400).send({ error: 'same', message: 'Le nouveau mot de passe doit être différent de l’actuel.' });
+      await app.db.update(users).set({ passwordHash: await hash(req.body.next, { algorithm: 2 }), failedLoginCount: 0, lockedUntil: null }).where(eq(users.id, me.id));
+      await app.db.delete(sessions).where(and(eq(sessions.userId, me.id), ne(sessions.id, me.sessionId)));
+      await app.audit(req, 'user.password_change', 'user', me.id);
+      return { ok: true as const };
+    },
+  );
 
   app.get('/api/auth/me', { config: { auth: ALL }, schema: { response: { 200: meSchema } } }, async (req) => {
     const u = req.user!;
