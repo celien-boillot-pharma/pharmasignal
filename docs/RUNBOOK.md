@@ -94,3 +94,7 @@ Fonctionnement : l'API vérifie la signature (HMAC-SHA256 sur le corps brut, tol
    - `LEMLIST_DRY_RUN=true`, `HUBSPOT_WRITE_DRY_RUN=true`, `AUTO_PUSH_ENABLED=false`.
 4. **Avant chaque mise en production qui ajoute une migration** : relancer l'étape 1, **puis** pousser sur GitHub (Vercel redéploie tout seul).
 5. **Build en local** pour vérifier : `node scripts/vercel-build.mjs` produit `.vercel/output` (ignoré par git).
+
+### Worker en ligne (ADR 0018)
+- `bash scripts/worker-supabase.sh` lance le worker sur la base Supabase, avec les mêmes connecteurs (HubSpot toutes les 4 h, lemlist, Calendly toutes les 5 min si activé…). Il tourne tant que la machine est allumée. Sur le serveur Medigreen, le service `worker` de `infra/docker-compose.yml` le remplacera.
+- **Un seul worker par base.** Ne lancez pas `pnpm dev:worker` (base locale) et ce script en même temps sur la même base.
