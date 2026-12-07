@@ -172,6 +172,13 @@ describe.skipIf(!hasDb)('API (integration, local dev DB)', () => {
     expect(secret.statusCode).toBe(403);
     expect((await app.inject({ method: 'POST', url: '/api/connectors/hubspot/run', headers: h })).statusCode).toBe(403);
     expect((await app.inject({ method: 'DELETE', url: '/api/admin/demo-data', headers: h, payload: { confirm: 'SUPPRIMER' } })).statusCode).toBe(403);
+    // Résultats growth: readers see results and can keep their own views, never edit rules or corrections.
+    expect((await app.inject({ method: 'GET', url: '/api/growth/results?period=last_month', headers: h })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'PUT', url: '/api/growth/rules', headers: h, payload: { rules: [] } })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'PATCH', url: '/api/growth/meetings/00000000-0000-0000-0000-000000000000', headers: h, payload: { override: null } })).statusCode).toBe(403);
+    const view = await app.inject({ method: 'POST', url: '/api/growth/views', headers: h, payload: { name: 'Ma vue', filters: { segment: 'association' } } });
+    expect(view.statusCode).toBe(200);
+    expect((await app.inject({ method: 'DELETE', url: `/api/growth/views/${view.json<{ id: string }>().id}`, headers: h })).statusCode).toBe(200);
     // Groupement health: readers see it, never sync, follow up or export.
     expect((await app.inject({ method: 'GET', url: '/api/groupements', headers: h })).statusCode).toBe(200);
     expect((await app.inject({ method: 'POST', url: '/api/groupements/sync', headers: h })).statusCode).toBe(403);

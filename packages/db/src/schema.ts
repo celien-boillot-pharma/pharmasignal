@@ -703,3 +703,50 @@ export const groupementHealth = pgTable(
   },
   (t) => [uniqueIndex('groupement_health_airtable_uq').on(t.airtableRecordId), index('groupement_health_score_idx').on(t.score)],
 );
+
+/** Growth meetings (ADR 0018), mirrored from HubSpot (contacts with « Apporteur RDV »). Read only from the tool side. */
+export const growthMeetings = pgTable(
+  'growth_meetings',
+  {
+    id: id(),
+    hubspotContactId: text('hubspot_contact_id').notNull(),
+    email: text('email'),
+    firstName: text('first_name'),
+    lastName: text('last_name'),
+    companyName: text('company_name'),
+    hubspotCompanyId: text('hubspot_company_id'),
+    organizationId: uuid('organization_id').references(() => organizations.id),
+    apporteur: text('apporteur').notNull(),
+    segment: text('segment', { enum: ['pharmacie', 'association'] }),
+    bookedAt: timestamp('booked_at', { withTimezone: true }).notNull(),
+    canal: text('canal'),
+    utmSource: text('utm_source'),
+    utmMedium: text('utm_medium'),
+    utmCampaign: text('utm_campaign'),
+    utmContent: text('utm_content'),
+    utmTerm: text('utm_term'),
+    plannedBy: text('planned_by'),
+    customerAt: timestamp('customer_at', { withTimezone: true }),
+    /** Manual correction of the attribution { family, detail, call }, audited. Wins over the rules. */
+    override: jsonb('override'),
+    syncedAt: timestamp('synced_at', { withTimezone: true }).notNull().defaultNow(),
+    removedAt: timestamp('removed_at', { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex('growth_meetings_contact_uq').on(t.hubspotContactId), index('growth_meetings_booked_idx').on(t.bookedAt)],
+);
+
+/** Saved views of « Résultats growth »: a name and filters, personal or shared with the team. */
+export const growthViews = pgTable(
+  'growth_views',
+  {
+    id: id(),
+    name: text('name').notNull(),
+    ownerId: uuid('owner_id').notNull().references(() => users.id),
+    shared: boolean('shared').notNull().default(false),
+    isDefault: boolean('is_default').notNull().default(false),
+    filters: jsonb('filters').notNull(),
+    ...timestamps,
+  },
+  (t) => [index('growth_views_owner_idx').on(t.ownerId)],
+);

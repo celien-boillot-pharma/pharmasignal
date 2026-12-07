@@ -31,3 +31,4 @@ export * from './email-check-service.js';
 export * from './reference-lists.js';
 export * from './crosssell-service.js';
 export * from './groupement-service.js';
+export * from './growth-service.js';

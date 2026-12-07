@@ -4,7 +4,7 @@ import { login, watch } from './helpers';
 
 /** Audit (not a pass/fail test): visits every screen, desktop + mobile, writes a JSON report and screenshots. */
 const OUT = process.env.AUDIT_DIR ?? 'e2e-audit';
-const STATIC = ['/', '/officines', '/signaux', '/rendez-vous', '/carte', '/listes', '/scenarios', '/envois', '/blacklists', '/cross-sell', '/groupements', '/scoring', '/revue', '/connecteurs', '/admin'];
+const STATIC = ['/', '/officines', '/signaux', '/rendez-vous', '/carte', '/listes', '/scenarios', '/envois', '/blacklists', '/cross-sell', '/groupements', '/resultats-growth', '/scoring', '/revue', '/connecteurs', '/admin'];
 
 test.skip(!process.env.AUDIT, 'set AUDIT=1 to run the audit');
 

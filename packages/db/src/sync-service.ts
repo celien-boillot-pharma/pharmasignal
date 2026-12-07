@@ -6,6 +6,7 @@ import { activeSuppression } from './dsl-compiler.js';
 import { recomputeScores } from './scoring-service.js';
 import { refreshList } from './lists-service.js';
 import { runEnabledRules } from './rules-service.js';
+import { storeGrowthMeetings } from './growth-service.js';
 import { connectors, contacts, credentials, fieldProvenance, identityMatches, lists, meetings, organizations, signals, suppressionEntries, suppressionLists, syncRuns } from './schema.js';
 import { closeSimulatorSequences, rebuildMeetingFreeze } from './inbound-service.js';
 import { runEnabledScenarios } from './scenario-service.js';
@@ -557,6 +558,12 @@ export async function applySyncOutput(db: Db, source: string, out: SyncOutput, n
     }
   }
 
+  // Growth meetings (HubSpot, ADR 0018): authoritative list when present.
+  if (out.growthMeetings) {
+    const g = await storeGrowthMeetings(db, out.growthMeetings, now);
+    out.notes.push(`Résultats growth : ${g.upserted} RDV à jour, ${g.removed} retiré(s).`);
+  }
+
   // 6. « RDV planifié » rebuilt from the meetings table (bookings of this source), then end of simulator sequences.
   if (out.meetingFreezeDays !== undefined) {
     const r = await rebuildMeetingFreeze(db, source, out.meetingFreezeDays, now);
@@ -581,7 +588,7 @@ export async function runConnectorSync(db: Db, key: string, opts: { masterKey: s
     // Downstream: internal rules, scores, every-run lists. A high-frequency run (Calendly, every 5 min) that changed
     // nothing skips this heavy part: the next regular cycle does it anyway.
     const changed = stats.meetingsUpserted + stats.signalsCreated + stats.suppressionsAdded + stats.removed + stats.organizationsCreated + stats.organizationsUpdated + stats.contactsCreated > 0;
-    if (changed || key !== 'calendly') {
+    if (changed || !key.startsWith('calendly')) {
       // Contacts may have changed: free email checks (syntax, mail domain, our bounces), domain verdicts cached 30 days.
       if (['rpps', 'hubspot', 'lemlist'].includes(key)) {
         const ec = await checkContactEmails(db);

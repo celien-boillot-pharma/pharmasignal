@@ -41,7 +41,7 @@ function configSchemaFor(key: string) {
   if (key === 'webflow') return webflowConfigSchema;
   if (key === 'brevo') return brevoConfigSchema;
   if (key === 'lemlist') return lemlistConfigSchema;
-  if (key === 'calendly') return calendlyConfigSchema;
+  if (key.startsWith('calendly')) return calendlyConfigSchema;
   if (key === 'anthropic') return anthropicConfigSchema;
   if (key.startsWith('mcp_')) return mcpConfigSchema;
   return z.object({}).passthrough();

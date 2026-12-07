@@ -5,6 +5,7 @@ import {
   Ban,
   Bell,
   Building2,
+  ChartPie,
   CalendarCheck,
   ChevronsLeft,
   ChevronsRight,
@@ -46,6 +47,7 @@ type NavItem = { to: string; label: string; icon: LucideIcon; key?: string; admi
 
 export const NAV: NavItem[] = [
   { to: '/', label: 'Tableau de bord', icon: LayoutDashboard, key: 'g d', section: 'Pilotage' },
+  { to: '/resultats-growth', label: 'Résultats growth', icon: ChartPie, key: 'g p', section: 'Pilotage' },
   { to: '/officines', label: 'Officines', icon: Building2, key: 'g o', section: 'Pilotage' },
   { to: '/signaux', label: 'Signaux', icon: Radio, key: 'g s', section: 'Pilotage' },
   { to: '/rendez-vous', label: 'Rendez-vous', icon: CalendarCheck, key: 'g v', section: 'Pilotage' },

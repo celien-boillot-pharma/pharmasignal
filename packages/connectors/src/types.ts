@@ -122,6 +122,31 @@ export interface KnownEmail {
   lemlistLeadId?: string | null;
 }
 
+/**
+ * A growth meeting (ADR 0018) as recorded in HubSpot by Pharmagreen's workflows: contact with « Apporteur RDV », the
+ * Calendly used (segment), the booking date and the Calendly UTMs. One per contact (HubSpot keeps the latest booking).
+ */
+export interface GrowthMeetingFact {
+  hubspotContactId: string;
+  email: string | null;
+  firstName: string | null;
+  lastName: string | null;
+  companyName: string | null;
+  hubspotCompanyId: string | null;
+  apporteur: string;
+  segment: 'pharmacie' | 'association' | null;
+  bookedAt: string;
+  canal: string | null;
+  utmSource: string | null;
+  utmMedium: string | null;
+  utmCampaign: string | null;
+  utmContent: string | null;
+  utmTerm: string | null;
+  plannedBy: string | null;
+  /** Date the contact became a customer (HubSpot « closedate »), if any. */
+  customerAt: string | null;
+}
+
 export interface SyncOutput {
   organizations: OrgUpsert[];
   contacts: ContactUpsert[];
@@ -140,6 +165,8 @@ export interface SyncOutput {
   knownEmails?: KnownEmail[];
   /** Emails proven deliverable by an engagement (opened, clicked, replied, interested) → contacts marked « valid ». */
   deliveredEmails?: string[];
+  /** Growth meetings (HubSpot): a full, authoritative list when present (rows absent from it are marked removed). */
+  growthMeetings?: GrowthMeetingFact[];
   read: number;
   notes: string[];
 }

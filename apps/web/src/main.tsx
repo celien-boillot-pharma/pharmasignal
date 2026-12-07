@@ -14,6 +14,7 @@ import { MapPage } from '@/features/map';
 import { MeetingsPage } from '@/features/meetings';
 import { CrossSellPage } from '@/features/crosssell';
 import { GroupementsPage } from '@/features/groupements';
+import { GrowthPage } from '@/features/growth';
 import { ScenariosPage } from '@/features/scenarios';
 import { PushesPage, PushReviewPage } from '@/features/pushes';
 import { AuthGate, useAuth } from '@/features/auth';
@@ -101,6 +102,7 @@ const routeTree = rootRoute.addChildren([
   route('/revue', IdentityReviewPage),
   route('/cross-sell', CrossSellPage),
   route('/groupements', GroupementsPage),
+  route('/resultats-growth', GrowthPage),
 ]);
 
 const router = createRouter({ routeTree, defaultPreload: 'intent' });

@@ -123,3 +123,72 @@ export const lemlistAdapter: ConnectorAdapter = {
     return out;
   },
 };
+
+// ─── Résultats growth (ADR 0018): per-campaign statistics over a period (READ ONLY) ─────────────────────────────
+// Verified 2026-12-07 on developer.lemlist.com:
+// - GET /api/campaigns?version=v2&limit=100&offset=…                   → [{ _id, name, status, createdAt }]
+// - GET /api/v2/campaigns/{id}/stats?startDate=ISO&endDate=ISO         → { nbLeadsLaunched, nbLeadsReached, delivered,
+//   opened, clicked, replied, nbLeadsInterested, meetingBooked, messagesBounced, nbLeadsUnsubscribed, … }
+
+export interface LemlistCampaignStats {
+  id: string;
+  name: string;
+  status: string;
+  contacted: number;
+  delivered: number;
+  opened: number;
+  clicked: number;
+  replied: number;
+  interested: number;
+  meetingBooked: number;
+  bounced: number;
+  unsubscribed: number;
+}
+
+export async function lemlistCampaignStats(ctx: ConnectorContext, from: Date, to: Date): Promise<LemlistCampaignStats[]> {
+  if (!ctx.secrets.apiKey) throw new Error('Clé API lemlist manquante.');
+  const headers = lemlistAuth(ctx.secrets.apiKey);
+  type Camp = { _id: string; name: string; status?: string; createdAt?: string };
+  const campaigns: Camp[] = [];
+  for (let offset = 0; ; offset += 100) {
+    // v2 answers { campaigns: [...], pagination } (older answers: a bare array) — same parsing as listLemlistCampaigns.
+    const res = await readJson<unknown>(`${LEMLIST_BASE}/campaigns?version=v2&limit=100&offset=${offset}`, { headers, fetchImpl: ctx.fetch, signal: ctx.signal });
+    const page = (Array.isArray(res) ? res : ((res as { campaigns?: Camp[] }).campaigns ?? [])) as Camp[];
+    campaigns.push(...page);
+    if (page.length < 100) break;
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  // Only campaigns that existed during the period and were ever launched.
+  const relevant = campaigns.filter((c) => c.status !== 'draft' && (!c.createdAt || Date.parse(c.createdAt) < to.getTime()));
+  const out: LemlistCampaignStats[] = [];
+  for (const c of relevant) {
+    type S = Record<string, unknown>;
+    const s = await readJson<S>(
+      `${LEMLIST_BASE}/v2/campaigns/${encodeURIComponent(c._id)}/stats?startDate=${encodeURIComponent(from.toISOString())}&endDate=${encodeURIComponent(new Date(to.getTime() - 1).toISOString())}`,
+      { headers, fetchImpl: ctx.fetch, signal: ctx.signal },
+    ).catch(() => null);
+    await new Promise((r) => setTimeout(r, 120)); // 20 requests / 2 s per key
+    if (!s) continue;
+    const n = (k: string) => (typeof s[k] === 'number' ? (s[k] as number) : 0);
+    const row = {
+      id: c._id,
+      name: c.name,
+      status: c.status ?? '',
+      contacted: n('nbLeadsLaunched') || n('nbLeadsReached'),
+      delivered: n('delivered'),
+      opened: n('opened'),
+      clicked: n('clicked'),
+      replied: n('replied'),
+      interested: n('nbLeadsInterested'),
+      meetingBooked: n('meetingBooked'),
+      bounced: n('messagesBounced'),
+      unsubscribed: n('nbLeadsUnsubscribed'),
+    };
+    if (row.contacted + row.delivered + row.replied + row.meetingBooked > 0) out.push(row);
+  }
+  return out.sort((a, b) => b.contacted - a.contacted);
+}
+
+/** Campaign name ↔ utm_campaign: lowercase, accents and punctuation folded to « _ ». */
+export const campaignKey = (s: string | null | undefined) =>
+  (s ?? '').toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');

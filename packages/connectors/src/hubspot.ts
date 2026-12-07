@@ -1,6 +1,6 @@
 import { hubspotConfigSchema, suggestListForLifecycle, suggestListForStage, type HubspotConfig } from '@pg/shared';
 import { ConnectorHttpError, normFiness, normSiret, readJson } from './http.js';
-import { emptyOutput, type ConnectorAdapter, type ConnectorContext, type SuppressionFact } from './types.js';
+import { emptyOutput, type ConnectorAdapter, type ConnectorContext, type GrowthMeetingFact, type SuppressionFact } from './types.js';
 
 /**
  * HubSpot CRM v3 — READ ONLY (GET endpoints only, minimal read scopes).
@@ -63,6 +63,50 @@ export function withDefaultMappings(cfg: HubspotConfig, discovered: Awaited<Retu
   return { ...cfg, dealStages, lifecycle };
 }
 
+/** Contact properties written by Pharmagreen's HubSpot workflows for growth meetings (verified 2026-12-07). */
+export const GROWTH_PROPS = ['apporteur_rdv', 'segment_rdv', 'date_rdv_celien', 'canal_dacquisition', 'calendly_utm_source', 'calendly_utm_medium', 'calendly_utm_campaign', 'calendly_utm_content', 'calendly_utm_term', 'rdv_planifie_par', 'closedate'];
+
+/**
+ * HubSpot workflows store « Date RDV Célien » at midnight Europe/Paris (22:00 or 23:00 UTC the day before): such a
+ * value is a calendar day, kept as that Paris day at 12:00 UTC so it never slips into the previous day or month.
+ * A value with a real time of day is kept as is.
+ */
+export function parisDay(iso: string): string {
+  const d = new Date(iso);
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(d).map((p) => [p.type, p.value]));
+  const midnight = parts.hour === '00' && parts.minute === '00' && parts.second === '00' && d.getUTCMilliseconds() === 0;
+  return midnight ? `${parts.year}-${parts.month}-${parts.day}T12:00:00.000Z` : d.toISOString();
+}
+
+/** Pure mapper: a HubSpot contact → growth meeting, or null when it is not one (no « Apporteur RDV » or no date). */
+export function toGrowthMeeting(ct: { id: string; properties: Record<string, string | null | undefined> }, companyName: string | null): GrowthMeetingFact | null {
+  const p = ct.properties;
+  const clean = (v: string | null | undefined) => (v && v.trim() ? v.trim() : null);
+  const apporteur = clean(p.apporteur_rdv);
+  const bookedAt = clean(p.date_rdv_celien);
+  if (!apporteur || !bookedAt || Number.isNaN(Date.parse(bookedAt))) return null;
+  const seg = clean(p.segment_rdv)?.toLowerCase();
+  return {
+    hubspotContactId: ct.id,
+    email: clean(p.email)?.toLowerCase() ?? null,
+    firstName: clean(p.firstname),
+    lastName: clean(p.lastname),
+    companyName: companyName ?? clean(p.company),
+    hubspotCompanyId: clean(p.associatedcompanyid),
+    apporteur: apporteur.toLowerCase(),
+    segment: seg === 'pharmacie' || seg === 'association' ? seg : null,
+    bookedAt: parisDay(bookedAt),
+    canal: clean(p.canal_dacquisition),
+    utmSource: clean(p.calendly_utm_source)?.toLowerCase() ?? null,
+    utmMedium: clean(p.calendly_utm_medium)?.toLowerCase() ?? null,
+    utmCampaign: clean(p.calendly_utm_campaign) ?? null,
+    utmContent: clean(p.calendly_utm_content) ?? null,
+    utmTerm: clean(p.calendly_utm_term) ?? null,
+    plannedBy: clean(p.rdv_planifie_par),
+    customerAt: clean(p.closedate) && !Number.isNaN(Date.parse(p.closedate!)) ? new Date(p.closedate!).toISOString() : null,
+  };
+}
+
 export const hubspotAdapter: ConnectorAdapter = {
   key: 'hubspot',
   async health(ctx) {
@@ -84,13 +128,13 @@ export const hubspotAdapter: ConnectorAdapter = {
     out.ownedLists = [...new Set([...lifecycleMap.values(), ...stageMap.values()].map((x) => x.listKey as string))];
     if (out.ownedLists.length === 0) out.notes.push('Aucun mapping configuré : rien n’est envoyé vers les blacklists.');
 
-    const companies = new Map<string, { finess: string | null; siret: string | null }>();
+    const companies = new Map<string, { finess: string | null; siret: string | null; name: string | null }>();
     const props = ['name', 'lifecyclestage', cfg.finessProperty, cfg.siretProperty].map(encodeURIComponent).join(',');
     for await (const c of paginate(`/crm/v3/objects/companies?archived=false&properties=${props}`, ctx)) {
       out.read += 1;
       const finess = normFiness(c.properties[cfg.finessProperty]);
       const siret = normSiret(c.properties[cfg.siretProperty]);
-      companies.set(c.id, { finess, siret });
+      companies.set(c.id, { finess, siret, name: c.properties.name?.trim() || null });
       if (finess || siret) out.links.push({ finess, siret, hubspotCompanyId: c.id });
       const lc = c.properties.lifecyclestage;
       const m = lc ? lifecycleMap.get(lc) : undefined;
@@ -124,15 +168,18 @@ export const hubspotAdapter: ConnectorAdapter = {
     // Needs the read scope on contacts; without it the step is skipped with a clear note (nothing else changes).
     try {
       out.knownEmails = [];
-      for await (const ct of paginate('/crm/v3/objects/contacts?archived=false&properties=email,firstname,lastname,associatedcompanyid', ctx)) {
+      out.growthMeetings = [];
+      for await (const ct of paginate(`/crm/v3/objects/contacts?archived=false&properties=email,firstname,lastname,associatedcompanyid,company,${GROWTH_PROPS.join(',')}`, ctx)) {
         out.read += 1;
         const email = ct.properties.email?.trim().toLowerCase();
         const companyId = ct.properties.associatedcompanyid;
+        const g = toGrowthMeeting(ct, companies.get(companyId ?? '')?.name ?? null);
+        if (g) out.growthMeetings.push(g);
         if (!email || !email.includes('@') || !companyId) continue;
         const co = companies.get(companyId);
         out.knownEmails.push({ email, hubspotCompanyId: companyId, finess: co?.finess ?? null, siret: co?.siret ?? null, firstName: ct.properties.firstname ?? null, lastName: ct.properties.lastname ?? null, hubspotContactId: ct.id });
       }
-      out.notes.push(`${out.knownEmails.length} contacts HubSpot rattachés à une entreprise (emails connus).`);
+      out.notes.push(`${out.knownEmails.length} contacts HubSpot rattachés à une entreprise (emails connus), ${out.growthMeetings.length} RDV growth.`);
     } catch (e) {
       if (e instanceof ConnectorHttpError && e.status === 403) out.notes.push('Contacts non lus : ajoutez le droit « crm.objects.contacts.read » à la clé de service HubSpot pour rattacher les simulations par email.');
       else throw e;

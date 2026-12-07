@@ -123,7 +123,7 @@ export const CONNECTOR_CATALOG: readonly ConnectorCatalogEntry[] = [
   },
   {
     key: 'calendly',
-    label: 'Calendly',
+    label: 'Calendly · Donateurs (pharmacies)',
     category: 'crm',
     availability: 'available',
     description: 'RDV pris, annulés, absents : relus toutes les 5 minutes, et en quelques secondes via le webhook signé une fois en production.',
@@ -133,6 +133,20 @@ export const CONNECTOR_CATALOG: readonly ConnectorCatalogEntry[] = [
     fields: [
       { key: 'token', label: 'Personal Access Token', type: 'secret', required: true, help: 'Calendly → Profil → Developer (ou Intégrations) → Personal access tokens. Scopes de lecture uniquement. Pour voir les RDV de toute l’équipe, le jeton doit venir d’un admin de l’organisation.' },
       { key: 'webhookSigningKey', label: 'Clé de signature du webhook (production)', type: 'secret', required: false, help: 'Choisie à la création de l’abonnement webhook (voir docs/RUNBOOK.md). Sans elle, le webhook est refusé et seul le relevé toutes les 5 minutes fonctionne.' },
+    ],
+    defaultCron: '*/5 * * * *',
+  },
+  {
+    key: 'calendly_asso',
+    label: 'Calendly · Associations',
+    category: 'crm',
+    availability: 'available',
+    description: 'Second compte Calendly (associations) : RDV pris, annulés, absents, relus toutes les 5 minutes. Sert aux « Résultats growth » (statut et date réelle des RDV).',
+    feeds: ['Écran « Rendez-vous » (qui a pris quel RDV)', 'Blacklist « RDV planifié » (jusqu’à RDV + 30 j)', 'Signaux « RDV pris / annulé / absent »'],
+    scopes: ['scheduled_events:read', 'users:read', 'webhooks:read (optionnel)'],
+    docsUrl: 'https://developer.calendly.com/api-docs/calendly-api/scheduled-events/list-scheduled-events.md',
+    fields: [
+      { key: 'token', label: 'Personal Access Token', type: 'secret', required: true, help: 'Calendly → Profil → Developer (ou Intégrations) → Personal access tokens. Scopes de lecture uniquement. Pour voir les RDV de toute l’équipe, le jeton doit venir d’un admin de l’organisation.' },
     ],
     defaultCron: '*/5 * * * *',
   },

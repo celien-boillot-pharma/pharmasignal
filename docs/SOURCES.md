@@ -856,6 +856,18 @@
 
 ---
 
+### Résultats growth (ADR 0018)
+- **HubSpot (contacts)** : propriétés de workflow vérifiées le 07/12/2026 : `apporteur_rdv` (énumération, `celien`), `segment_rdv` (`pharmacie` / `association`), `date_rdv_celien` (datetime, minuit heure de Paris), `canal_dacquisition` (`site_seo`, `site_direct`, `site_referent`, `site_geo`, `relance_email`, `reseaux_sociaux`, `outbound`, `partenaire`, `non_tracke`), `calendly_utm_source|medium|campaign|content|term`, `rdv_planifie_par`, `closedate`. Elles sont lues avec `GET /crm/v3/objects/contacts?properties=…`, dans la pagination déjà en place.
+- **lemlist (statistiques par campagne)** :
+  - `GET https://api.lemlist.com/api/v2/campaigns/{campaignId}/stats?startDate=<ISO>&endDate=<ISO>`, avec une authentification Basic (identifiant vide, clé API en mot de passe) ;
+  - champs utilisés : `nbLeadsLaunched`, `nbLeadsReached`, `delivered`, `opened`, `clicked`, `replied`, `nbLeadsInterested`, `meetingBooked`, `messagesBounced`, `nbLeadsUnsubscribed` ;
+  - liste des campagnes : `GET /api/campaigns?version=v2&limit=100&offset=…` ;
+  - limite : 20 requêtes / 2 s par clé ;
+  - vérifié le 07/12/2026 sur developer.lemlist.com (`/api-reference/endpoints/campaigns/get-campaign-stats.md`).
+  
+  La variante groupée (`POST …/stats/batch`) n'est pas utilisée, car les connecteurs sont en lecture seule (GET uniquement).
+- **Calendly × 2** : `calendly` (donateurs) et `calendly_asso` (associations), même API que la section Calendly. Il faut un jeton personnel par compte.
+
 ### Airtable
 - **Santé des groupements (2026-11-30, ADR 0016)** : lecture seule de `Groupements` (`tblE0cVEK5tJc703F`), `Contrats RFA` (`tble597FhIMaTDGNR`), `pharmacies partenaires et donatrices` et `Dons` dans la base vivante. Identifiants de champs vérifiés sur le schéma le 30/11/2026. La lecture complète (17 000 dons) prend environ 100 s, en restant sous la limite de 5 requêtes par seconde.
 - **OAuth (2026-12-01)** : alternative au jeton personnel (Personal Access Token), voir l'ADR 0014. L'intégration se crée sur `airtable.com/create/oauth`, en lecture seule (`data.records:read`, `schema.bases:read`). Pour autoriser des personnes hors de l'espace de développement, Airtable exige une URL de conditions d'utilisation, un email de support et une URL de politique de confidentialité.

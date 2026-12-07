@@ -503,7 +503,7 @@ function MappingTab({ c, admin, onSave }: { c: Connector; admin: boolean; onSave
   if (c.key === 'webflow') return <WebflowMapping c={c} admin={admin} onSave={onSave} />;
   if (c.key === 'brevo') return <BrevoMapping c={c} admin={admin} onSave={onSave} />;
   if (c.key === 'lemlist') return <LemlistInfo c={c} />;
-  if (c.key === 'calendly') return <CalendlyMapping c={c} admin={admin} onSave={onSave} />;
+  if (c.key.startsWith('calendly')) return <CalendlyMapping c={c} admin={admin} onSave={onSave} />;
   if (c.key === 'anthropic') return <ClaudeSettings c={c} admin={admin} onSave={onSave} />;
   if (c.key === 'rpps') {
     return (
