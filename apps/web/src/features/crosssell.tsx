@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, ChevronDown, ChevronRight, Copy, Download, Lock, Mail, Phone, PhoneOff, RefreshCw, RotateCcw, Search, Sparkles, ThumbsDown } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Copy, Download, Lock, Mail, Phone, PhoneOff, RefreshCw, RotateCcw, Search, Send, Sparkles, ThumbsDown } from 'lucide-react';
 import { useState } from 'react';
 import { Badge, Button, Card, EmptyState, ErrorState, Input, PageHeader, Select, Skeleton, useToast } from '@/components/ui';
 import { useAuth } from '@/features/auth';
+import { HubspotSendDialog } from '@/features/hubspot-send';
 import { OrgLink } from '@/features/organizations';
 import { useDebounced } from '@/features/lists';
 import { api } from '@/lib/api';
@@ -90,6 +91,10 @@ export function CrossSellPage() {
   const [tier, setTier] = useState<Tier | ''>('');
   const [open, setOpen] = useState<string | null>(null);
   const [limit, setLimit] = useState(100);
+  // « Envoyer vers HubSpot » (ADR 0020): rows ticked on this page, 200 at most per send.
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [sending, setSending] = useState(false);
+  const toggle = (id: string) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const params = { q: dq || undefined, tier: tier || undefined, followUp: stage, limit };
   const key = ['crosssell', params];
   const query = useQuery({
@@ -164,7 +169,7 @@ export function CrossSellPage() {
             role="tab"
             aria-selected={stage === s.key}
             title={s.hint}
-            onClick={() => { setStage(s.key); setOpen(null); setLimit(100); }}
+            onClick={() => { setStage(s.key); setOpen(null); setLimit(100); setSelected(new Set()); }}
             className={cn('flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-[13px] font-medium transition-colors', stage === s.key ? 'border-brand bg-brand text-white' : 'border-border bg-panel hover:bg-panel-2')}
           >
             {s.label}
@@ -187,6 +192,25 @@ export function CrossSellPage() {
           </Select>
           <p className="ml-auto text-[12px] text-muted">{STAGES.find((s) => s.key === stage)?.hint}</p>
         </div>
+        {editor && !!d?.rows.length && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-border bg-panel-2/60 px-3 py-2 text-[13px]">
+            <label className="flex cursor-pointer items-center gap-2">
+              <input
+                type="checkbox"
+                checked={d.rows.every((r) => selected.has(r.id))}
+                ref={(el) => { if (el) el.indeterminate = selected.size > 0 && !d.rows.every((r) => selected.has(r.id)); }}
+                onChange={(e) => setSelected(e.target.checked ? new Set(d.rows.slice(0, 200).map((r) => r.id)) : new Set())}
+                aria-label="Tout sélectionner"
+              />
+              {selected.size ? `${selected.size} sélectionné${selected.size > 1 ? 's' : ''}` : `Tout sélectionner (${Math.min(d.rows.length, 200)})`}
+            </label>
+            {selected.size > 0 && <button className="text-[12px] text-muted hover:underline" onClick={() => setSelected(new Set())}>Vider</button>}
+            <Button size="sm" variant="primary" className="ml-auto" disabled={selected.size === 0 || selected.size > 200} onClick={() => setSending(true)}>
+              <Send size={13} /> Envoyer vers HubSpot{selected.size ? ` (${selected.size})` : ''}
+            </Button>
+            {selected.size > 200 && <span className="text-[12px] text-danger">200 maximum par envoi</span>}
+          </div>
+        )}
 
         {query.isLoading ? (
           <div className="space-y-2 p-3">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-20" />)}</div>
@@ -199,6 +223,7 @@ export function CrossSellPage() {
             {d.rows.map((r) => (
               <li key={r.id} className={cn(r.tier === 'exclu' && 'opacity-70')}>
                 <div className="flex flex-wrap items-start gap-3 p-3 md:flex-nowrap">
+                  {editor && <input type="checkbox" className="mt-3" checked={selected.has(r.id)} onChange={() => toggle(r.id)} aria-label={`Sélectionner ${r.name}`} />}
                   <ScoreBadge score={r.score} tier={r.tier} />
 
                   <div className="min-w-0 flex-1">
@@ -240,7 +265,8 @@ export function CrossSellPage() {
           </div>
         )}
       </Card>
-      <p className="mt-2 text-[11px] text-muted">Le pipeline et les notes restent dans cet outil : rien n’est écrit dans Airtable. « Pas intéressé » et « Client Exp-Easy » sortent le client des priorités ; son score reste visible.</p>
+      {editor && <HubspotSendDialog ids={[...selected]} open={sending} onClose={() => setSending(false)} onDone={() => setSelected(new Set())} />}
+      <p className="mt-2 text-[11px] text-muted">Le pipeline et les notes restent dans cet outil : rien n’est écrit dans Airtable. « Envoyer vers HubSpot » ajoute seulement des tâches ou des notes dans HubSpot. « Pas intéressé » et « Client Exp-Easy » sortent le client des priorités ; son score reste visible.</p>
     </>
   );
 }

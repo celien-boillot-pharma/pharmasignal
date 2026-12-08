@@ -184,6 +184,22 @@ describe.skipIf(!hasDb)('API (integration, local dev DB)', () => {
     expect((await app.inject({ method: 'POST', url: '/api/groupements/sync', headers: h })).statusCode).toBe(403);
     expect((await app.inject({ method: 'PATCH', url: '/api/groupements/00000000-0000-0000-0000-000000000000', headers: h, payload: { followUp: 'ras' } })).statusCode).toBe(403);
     expect((await app.inject({ method: 'GET', url: '/api/groupements/export.csv', headers: h })).statusCode).toBe(403);
+    // Envoyer vers HubSpot (ADR 0020): editors only.
+    const hs = { ids: ['00000000-0000-0000-0000-000000000000'], params: { kind: 'note', body: 'x' } };
+    expect((await app.inject({ method: 'POST', url: '/api/crosssell/hubspot/preview', headers: h, payload: hs })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'POST', url: '/api/crosssell/hubspot/send', headers: h, payload: { ...hs, confirm: true } })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'GET', url: '/api/crosssell/hubspot/owners', headers: h })).statusCode).toBe(403);
+  });
+
+  it('previews and simulates a HubSpot action from cross-sell while HUBSPOT_WRITE_DRY_RUN is on', async () => {
+    const h = { cookie: admin.cookie, origin, 'x-csrf-token': admin.csrf };
+    const hs = { ids: ['00000000-0000-0000-0000-000000000000'], params: { kind: 'task', taskType: 'CALL', dueDate: '2026-12-10', subject: 'Appeler {{nom}}', body: 'x' } };
+    const prev = await app.inject({ method: 'POST', url: '/api/crosssell/hubspot/preview', headers: h, payload: hs });
+    expect(prev.statusCode).toBe(200);
+    expect(prev.json()).toMatchObject({ dryRun: true, counts: { ready: 0 } });
+    expect((await app.inject({ method: 'POST', url: '/api/crosssell/hubspot/send', headers: h, payload: hs })).statusCode).toBe(400); // confirm required
+    const noSubject = { ...hs, params: { ...hs.params, subject: undefined } };
+    expect((await app.inject({ method: 'POST', url: '/api/crosssell/hubspot/preview', headers: h, payload: noSubject })).statusCode).toBe(400);
   });
 
   it('hides pages through custom roles and per-person exceptions, server-side (ADR 0019)', async () => {

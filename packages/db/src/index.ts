@@ -35,3 +35,4 @@ export * from './reference-lists.js';
 export * from './crosssell-service.js';
 export * from './groupement-service.js';
 export * from './growth-service.js';
+export * from './hubspot-action-service.js';

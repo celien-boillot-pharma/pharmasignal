@@ -773,3 +773,44 @@ export const growthViews = pgTable(
   },
   (t) => [index('growth_views_owner_idx').on(t.ownerId)],
 );
+
+// ─── Actions sent to HubSpot (ADR 0020) ────────────────────────────────────────
+/** One « Envoyer vers HubSpot » click: the action, its settings, who sent it and the outcome. */
+export const hubspotActionBatches = pgTable(
+  'hubspot_action_batches',
+  {
+    id: id(),
+    /** Page the selection came from (crosssell for now). */
+    source: text('source').notNull(),
+    kind: text('kind', { enum: ['task', 'note'] }).notNull(),
+    /** Task type, owner, due date, priority, subject and body templates… (no secret, no personal data beyond ids). */
+    params: jsonb('params').notNull(),
+    dryRun: boolean('dry_run').notNull(),
+    createdBy: uuid('created_by').references(() => users.id),
+    counts: jsonb('counts').notNull().default({}),
+    ...timestamps,
+  },
+  (t) => [index('hubspot_action_batches_created_idx').on(t.createdAt)],
+);
+
+export const hubspotActionItems = pgTable(
+  'hubspot_action_items',
+  {
+    id: id(),
+    batchId: uuid('batch_id')
+      .notNull()
+      .references(() => hubspotActionBatches.id, { onDelete: 'cascade' }),
+    /** Row of the source page (crosssell_accounts.id…). */
+    sourceId: uuid('source_id').notNull(),
+    organizationId: uuid('organization_id').references(() => organizations.id),
+    hubspotCompanyId: text('hubspot_company_id'),
+    hubspotContactId: text('hubspot_contact_id'),
+    /** Same action on the same target → skipped for a while (see DEDUP_DAYS). */
+    dedupKey: text('dedup_key').notNull(),
+    status: text('status', { enum: ['sent', 'simulated', 'skipped', 'failed'] }).notNull(),
+    reason: text('reason'),
+    hubspotObjectId: text('hubspot_object_id'),
+    ...timestamps,
+  },
+  (t) => [index('hubspot_action_items_batch_idx').on(t.batchId), index('hubspot_action_items_dedup_idx').on(t.dedupKey, t.status)],
+);
