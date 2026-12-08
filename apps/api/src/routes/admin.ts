@@ -166,10 +166,19 @@ export const adminRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app) => {
       const demo = sql`(select id from organizations where is_demo)`;
       const demoContacts = sql`(select id from contacts where organization_id in ${demo})`;
       const del = async (q: ReturnType<typeof sql>) => (await tx.execute(q)).rowCount ?? 0;
+      // Only the batches this purge empties are removed: a real batch that happens to be empty stays.
+      const batchIds = sql`(select distinct batch_id from push_items where contact_id in ${demoContacts})`;
+      await del(sql`create temp table demo_batches on commit drop as ${batchIds}`);
+      await del(sql`delete from scenario_events where organization_id in ${demo} or contact_id in ${demoContacts} or batch_id in (select batch_id from demo_batches)`);
+      await del(sql`delete from enrichments where organization_id in ${demo} or contact_id in ${demoContacts}`);
       const pushItemsN = await del(sql`delete from push_items where contact_id in ${demoContacts}`);
-      await del(sql`delete from push_batches b where not exists (select 1 from push_items i where i.batch_id = b.id)`);
-      await del(sql`delete from list_memberships where organization_id in ${demo}`);
-      const signalsN = await del(sql`delete from signals where organization_id in ${demo}`);
+      await del(sql`delete from push_batches b where b.id in (select batch_id from demo_batches) and not exists (select 1 from push_items i where i.batch_id = b.id)`);
+      await del(sql`delete from list_memberships where organization_id in ${demo} or contact_id in ${demoContacts}`);
+      // Rows that may hold real data (meetings, growth, cross-sell) are only unlinked, never deleted.
+      await del(sql`update meetings set organization_id = null where organization_id in ${demo}`);
+      await del(sql`update growth_meetings set organization_id = null where organization_id in ${demo}`);
+      await del(sql`update crosssell_accounts set organization_id = null where organization_id in ${demo}`);
+      const signalsN = await del(sql`delete from signals where organization_id in ${demo} or contact_id in ${demoContacts}`);
       await del(sql`delete from score_history where organization_id in ${demo}`);
       await del(sql`delete from scores where organization_id in ${demo}`);
       const suppN = await del(sql`delete from suppression_entries where organization_id in ${demo} or contact_id in ${demoContacts}`);
