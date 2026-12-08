@@ -10,6 +10,9 @@ export function createDb(url = process.env.DATABASE_URL): { db: Db; pool: pg.Poo
   if (!url) throw new Error('DATABASE_URL is not set (copy .env.example to .env or run `pnpm setup`)');
   // Small pools on Vercel / Supabase (PG_POOL_MAX), 10 elsewhere.
   const pool = new pg.Pool({ connectionString: url, max: Number(process.env.PG_POOL_MAX ?? 10) || 10 });
+  // An idle connection dropped by the network (sleep, Wi-Fi, pooler restart) must not kill the process: pg-pool
+  // discards that client and opens a new one on the next query. Without this listener Node throws and exits.
+  pool.on('error', (e) => console.warn(`[db] connexion perdue, elle sera rouverte : ${(e as Error).message}`));
   return { db: drizzle(pool, { schema, casing: 'snake_case' }), pool };
 }
 export * from './scoring-service.js';

@@ -7,5 +7,11 @@ export PATH="$HOME/.local/node/bin:$PATH"
 SUPA=$(grep -E '^SUPABASE_DATABASE_URL=' .env | head -1 | cut -d= -f2-)
 [ -z "$SUPA" ] && { echo "SUPABASE_DATABASE_URL absent du .env"; exit 1; }
 export DATABASE_URL="$SUPA" PG_POOL_MAX=5
-echo "Worker → Supabase (base en ligne). Ctrl-C pour arrêter."
-exec pnpm dev:worker
+echo "Worker → Supabase (base en ligne). Ctrl-C deux fois pour arrêter."
+# Restarts by itself after a crash or a lost network (e.g. the Mac woke up from sleep).
+while true; do
+  (cd apps/worker && pnpm exec tsx --env-file=../../.env src/worker.ts)
+  code=$?
+  echo "[$(date '+%H:%M:%S')] Worker arrêté (code $code) : redémarrage dans 30 s… (Ctrl-C pour quitter)"
+  sleep 30 || exit 0
+done
