@@ -3,6 +3,7 @@ import { and, desc, eq, ilike, isNull, or, sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import {
+  appRoles,
   auditLog,
   organizations,
   sessions,
@@ -10,7 +11,10 @@ import {
   suppressionLists,
   users,
 } from '@pg/db';
-import { ROLES } from '@pg/shared';
+import { PAGE_KEYS, ROLES, type PageKey, type Role } from '@pg/shared';
+
+/** Pages hidden for one user on top of their role (ADR 0019). */
+const hiddenPagesSchema = z.array(z.enum(PAGE_KEYS as [PageKey, ...PageKey[]])).max(PAGE_KEYS.length);
 import type { Env } from '../env.js';
 import { passwordSchema } from './auth.js';
 import { ADMINS, ALL, EDITORS } from './roles.js';
@@ -146,6 +150,8 @@ export const adminRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app) => {
     email: users.email,
     name: users.name,
     role: users.role,
+    roleId: users.roleId,
+    hiddenPages: users.hiddenPages,
     isActive: users.isActive,
     lastLoginAt: users.lastLoginAt,
     lockedUntil: users.lockedUntil,
@@ -192,6 +198,89 @@ export const adminRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app) => {
     return counts;
   });
 
+  // ─── Custom roles (ADR 0019) ─────────────────────────────────────────────────
+  /** The role to give a user: an explicit custom role, else the built-in role of the given level. */
+  const resolveRole = async (roleId?: string, level?: Role) => {
+    const [r] = await app.db
+      .select({ id: appRoles.id, label: appRoles.label, level: appRoles.level })
+      .from(appRoles)
+      .where(roleId ? eq(appRoles.id, roleId) : and(eq(appRoles.isSystem, true), eq(appRoles.level, level!)))
+      .limit(1);
+    return r ?? null;
+  };
+  const roleBody = z.object({
+    label: z.string().trim().min(1).max(60),
+    description: z.string().trim().max(300).nullable().optional(),
+    level: z.enum(ROLES),
+    pages: z.array(z.enum(PAGE_KEYS as [PageKey, ...PageKey[]])).max(PAGE_KEYS.length),
+  });
+  const activeAdmins = async (tx: Pick<typeof app.db, 'select'>) =>
+    (await tx.select({ n: sql<number>`count(*)::int` }).from(users).where(and(eq(users.role, 'admin'), eq(users.isActive, true))))[0]?.n ?? 0;
+
+  app.get('/api/admin/roles', { config: { auth: ADMINS } }, async () =>
+    app.db
+      .select({
+        id: appRoles.id,
+        label: appRoles.label,
+        description: appRoles.description,
+        level: appRoles.level,
+        pages: appRoles.pages,
+        isSystem: appRoles.isSystem,
+        // Written out in full: inside a sub-select drizzle would print the bare column name.
+        userCount: sql<number>`(select count(*)::int from users u where u.role_id = "app_roles"."id" and u.is_active)`,
+      })
+      .from(appRoles)
+      .orderBy(sql`${appRoles.isSystem} desc`, appRoles.label),
+  );
+
+  app.post('/api/admin/roles', { config: { auth: ADMINS }, schema: { body: roleBody } }, async (req, reply) => {
+    const [dup] = await app.db.select({ id: appRoles.id }).from(appRoles).where(eq(sql`lower(${appRoles.label})`, req.body.label.toLowerCase()));
+    if (dup) return reply.code(409).send({ error: 'exists', message: 'Un rôle porte déjà ce nom.' });
+    const [r] = await app.db.insert(appRoles).values({ ...req.body, description: req.body.description ?? null }).returning();
+    await app.audit(req, 'role.create', 'role', r?.id, null, r);
+    return r;
+  });
+
+  app.patch(
+    '/api/admin/roles/:id',
+    { config: { auth: ADMINS }, schema: { params: z.object({ id: z.string().uuid() }), body: roleBody.partial() } },
+    async (req, reply) => {
+      const [before] = await app.db.select().from(appRoles).where(eq(appRoles.id, req.params.id));
+      if (!before) return reply.code(404).send({ error: 'not_found', message: 'Rôle introuvable.' });
+      if (before.isSystem && req.body.level && req.body.level !== before.level) {
+        return reply.code(400).send({ error: 'system', message: 'Le niveau d’un rôle de base ne se change pas : créez plutôt un nouveau rôle.' });
+      }
+      if (req.body.label && req.body.label.toLowerCase() !== before.label.toLowerCase()) {
+        const [dup] = await app.db.select({ id: appRoles.id }).from(appRoles).where(eq(sql`lower(${appRoles.label})`, req.body.label.toLowerCase()));
+        if (dup) return reply.code(409).send({ error: 'exists', message: 'Un rôle porte déjà ce nom.' });
+      }
+      const result = await app.db.transaction(async (tx) => {
+        const [after] = await tx.update(appRoles).set({ ...req.body, updatedAt: new Date() }).where(eq(appRoles.id, req.params.id)).returning();
+        if (req.body.level && req.body.level !== before.level) {
+          // The level is copied on each user: change theirs, close their sessions, and never leave the tool without an admin.
+          const moved = await tx.update(users).set({ role: req.body.level }).where(eq(users.roleId, req.params.id)).returning({ id: users.id });
+          if ((await activeAdmins(tx)) === 0) throw Object.assign(new Error('last_admin'), { statusCode: 400 });
+          for (const u of moved) await tx.delete(sessions).where(eq(sessions.userId, u.id));
+        }
+        return after;
+      }).catch((e: Error) => (e.message === 'last_admin' ? null : Promise.reject(e)));
+      if (!result) return reply.code(400).send({ error: 'last_admin', message: 'Il doit rester au moins un administrateur actif.' });
+      await app.audit(req, 'role.update', 'role', req.params.id, before, result);
+      return result;
+    },
+  );
+
+  app.delete('/api/admin/roles/:id', { config: { auth: ADMINS }, schema: { params: z.object({ id: z.string().uuid() }) } }, async (req, reply) => {
+    const [before] = await app.db.select().from(appRoles).where(eq(appRoles.id, req.params.id));
+    if (!before) return reply.code(404).send({ error: 'not_found', message: 'Rôle introuvable.' });
+    if (before.isSystem) return reply.code(400).send({ error: 'system', message: 'Les rôles de base ne peuvent pas être supprimés.' });
+    const [used] = await app.db.select({ n: sql<number>`count(*)::int` }).from(users).where(eq(users.roleId, req.params.id));
+    if (used && used.n > 0) return reply.code(409).send({ error: 'in_use', message: `Ce rôle est encore attribué à ${used.n} utilisateur(s).` });
+    await app.db.delete(appRoles).where(eq(appRoles.id, req.params.id));
+    await app.audit(req, 'role.delete', 'role', req.params.id, before, null);
+    return { ok: true };
+  });
+
   app.get('/api/admin/users', { config: { auth: ADMINS } }, async () =>
     app.db.select(publicUser).from(users).orderBy(users.createdAt),
   );
@@ -204,20 +293,25 @@ export const adminRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app) => {
         body: z.object({
           email: z.string().email().max(200),
           name: z.string().trim().min(1).max(100),
-          role: z.enum(ROLES),
+          /** Custom role (ADR 0019); `role` alone picks the built-in role of that level. */
+          roleId: z.string().uuid().optional(),
+          role: z.enum(ROLES).optional(),
+          hiddenPages: hiddenPagesSchema.optional(),
           password: passwordSchema,
-        }),
+        }).refine((b) => b.roleId || b.role, { message: 'Choisissez un rôle.' }),
       },
     },
     async (req, reply) => {
       const email = req.body.email.trim().toLowerCase();
       const [exists] = await app.db.select({ id: users.id }).from(users).where(eq(sql`lower(${users.email})`, email));
       if (exists) return reply.code(409).send({ error: 'exists', message: 'Un utilisateur existe déjà avec cet email.' });
+      const r = await resolveRole(req.body.roleId, req.body.role);
+      if (!r) return reply.code(400).send({ error: 'role', message: 'Rôle introuvable.' });
       const [u] = await app.db
         .insert(users)
-        .values({ email, name: req.body.name, role: req.body.role, passwordHash: await hash(req.body.password, { algorithm: 2 }) })
+        .values({ email, name: req.body.name, role: r.level, roleId: r.id, hiddenPages: req.body.hiddenPages ?? [], passwordHash: await hash(req.body.password, { algorithm: 2 }) })
         .returning(publicUser);
-      await app.audit(req, 'user.create', 'user', u?.id, null, { email, role: req.body.role });
+      await app.audit(req, 'user.create', 'user', u?.id, null, { email, role: r.label, hiddenPages: req.body.hiddenPages ?? [] });
       return u;
     },
   );
@@ -228,19 +322,30 @@ export const adminRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app) => {
       config: { auth: ADMINS },
       schema: {
         params: z.object({ id: z.string().uuid() }),
-        body: z.object({ role: z.enum(ROLES).optional(), isActive: z.boolean().optional(), unlock: z.boolean().optional(), password: passwordSchema.optional() }),
+        body: z.object({
+          roleId: z.string().uuid().optional(),
+          role: z.enum(ROLES).optional(),
+          hiddenPages: hiddenPagesSchema.optional(),
+          isActive: z.boolean().optional(),
+          unlock: z.boolean().optional(),
+          password: passwordSchema.optional(),
+        }),
       },
     },
     async (req, reply) => {
-      if (req.params.id === req.user!.id && (req.body.role !== undefined && req.body.role !== 'admin' || req.body.isActive === false)) {
+      const r = req.body.roleId || req.body.role ? await resolveRole(req.body.roleId, req.body.role) : null;
+      if ((req.body.roleId || req.body.role) && !r) return reply.code(400).send({ error: 'role', message: 'Rôle introuvable.' });
+      if (req.params.id === req.user!.id && ((r && r.level !== 'admin') || req.body.isActive === false)) {
         return reply.code(400).send({ error: 'self', message: 'Vous ne pouvez pas retirer vos propres droits admin.' });
       }
       const [before] = await app.db.select(publicUser).from(users).where(eq(users.id, req.params.id));
       if (!before) return reply.code(404).send({ error: 'not_found', message: 'Utilisateur introuvable.' });
+      const levelChanged = !!r && r.level !== before.role;
       const [after] = await app.db
         .update(users)
         .set({
-          ...(req.body.role ? { role: req.body.role } : {}),
+          ...(r ? { role: r.level, roleId: r.id } : {}),
+          ...(req.body.hiddenPages ? { hiddenPages: req.body.hiddenPages } : {}),
           ...(req.body.isActive !== undefined ? { isActive: req.body.isActive } : {}),
           ...(req.body.unlock || req.body.password ? { failedLoginCount: 0, lockedUntil: null } : {}),
           // Admin reset (§11): new hash; every open session of that user is closed below.
@@ -248,7 +353,8 @@ export const adminRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app) => {
         })
         .where(eq(users.id, req.params.id))
         .returning(publicUser);
-      if (req.body.isActive === false || req.body.role || req.body.password) await app.db.delete(sessions).where(eq(sessions.userId, req.params.id));
+      // Pages are re-read on every request; only a change of level, a deactivation or a new password closes the sessions.
+      if (req.body.isActive === false || levelChanged || req.body.password) await app.db.delete(sessions).where(eq(sessions.userId, req.params.id));
       // The password itself is never logged: only the fact that it was reset.
       await app.audit(req, req.body.password ? 'user.password_reset' : 'user.update', 'user', req.params.id, before, after);
       return after;

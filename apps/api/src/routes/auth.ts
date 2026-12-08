@@ -2,8 +2,8 @@ import { hash, verify } from '@node-rs/argon2';
 import { and, eq, ne, sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import { sessions, users } from '@pg/db';
-import { ROLES } from '@pg/shared';
+import { appRoles, sessions, users } from '@pg/db';
+import { PAGE_KEYS, ROLES, visiblePages } from '@pg/shared';
 import { SESSION_COOKIE } from '../plugins/auth.js';
 import { ALL } from './roles.js';
 
@@ -26,6 +26,9 @@ const meSchema = z.object({
   email: z.string(),
   name: z.string(),
   role: z.enum(ROLES),
+  /** Pages this user sees (ADR 0019). */
+  pages: z.array(z.enum(PAGE_KEYS as [string, ...string[]])),
+  roleLabel: z.string().nullable(),
   csrfToken: z.string(),
 });
 
@@ -60,9 +63,11 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
 
       await app.db.update(users).set({ failedLoginCount: 0, lockedUntil: null, lastLoginAt: new Date() }).where(eq(users.id, user.id));
       const { csrfToken } = await app.createSession(reply, user.id, req.headers['user-agent']);
-      req.user = { id: user.id, email: user.email, name: user.name, role: user.role, sessionId: '', csrfToken };
+      const [r] = user.roleId ? await app.db.select({ label: appRoles.label, pages: appRoles.pages }).from(appRoles).where(eq(appRoles.id, user.roleId)) : [];
+      const pages = visiblePages(user.role, r?.pages, user.hiddenPages);
+      req.user = { id: user.id, email: user.email, name: user.name, role: user.role, pages, roleLabel: r?.label ?? null, sessionId: '', csrfToken };
       await app.audit(req, 'login', 'user', user.id);
-      return { id: user.id, email: user.email, name: user.name, role: user.role, csrfToken };
+      return { id: user.id, email: user.email, name: user.name, role: user.role, pages, roleLabel: r?.label ?? null, csrfToken };
     },
   );
 
@@ -94,6 +99,6 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.get('/api/auth/me', { config: { auth: ALL }, schema: { response: { 200: meSchema } } }, async (req) => {
     const u = req.user!;
-    return { id: u.id, email: u.email, name: u.name, role: u.role, csrfToken: u.csrfToken };
+    return { id: u.id, email: u.email, name: u.name, role: u.role, pages: u.pages, roleLabel: u.roleLabel, csrfToken: u.csrfToken };
   });
 };

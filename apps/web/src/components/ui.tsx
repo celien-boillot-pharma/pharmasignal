@@ -179,8 +179,9 @@ export function Dialog({ open, onOpenChange, title, description, children, foote
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-black/40" />
-        <DialogPrimitive.Content className="fixed top-1/2 left-1/2 z-50 w-[min(520px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 rounded-lg border border-border bg-panel p-5 shadow-2xl">
-          <div className="mb-3 flex items-start justify-between gap-4">
+        {/* Header and footer stay put; a long body scrolls, so the actions are always reachable on a short screen. */}
+        <DialogPrimitive.Content className="fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-32px)] w-[min(520px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg border border-border bg-panel p-5 shadow-2xl">
+          <div className="mb-3 flex shrink-0 items-start justify-between gap-4">
             <div>
               <DialogPrimitive.Title className="text-[15px] font-semibold">{title}</DialogPrimitive.Title>
               {description && <DialogPrimitive.Description className="mt-1 text-[13px] text-muted">{description}</DialogPrimitive.Description>}
@@ -189,8 +190,8 @@ export function Dialog({ open, onOpenChange, title, description, children, foote
               <X size={16} />
             </DialogPrimitive.Close>
           </div>
-          {children}
-          {footer && <div className="mt-5 flex justify-end gap-2">{footer}</div>}
+          <div className="-mx-1 min-h-0 overflow-y-auto px-1">{children}</div>
+          {footer && <div className="mt-5 flex shrink-0 justify-end gap-2">{footer}</div>}
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>

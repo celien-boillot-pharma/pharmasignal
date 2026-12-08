@@ -1,14 +1,15 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { KeyRound, Lock, UserPlus } from 'lucide-react';
+import { KeyRound, Lock, ShieldCheck, UserPlus } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { ROLE_LABELS, ROLES } from '@pg/shared';
+import { ROLE_LABELS } from '@pg/shared';
 import { Badge, Button, Card, Dialog, EmptyState, ErrorState, Input, Label, PageHeader, Pagination, Select, Skeleton, useToast } from '@/components/ui';
 import { useAuth } from '@/features/auth';
 import { ResetPasswordDialog } from '@/features/password';
+import { RolesCard, UserAccessDialog, useRoles } from '@/features/roles-admin';
 import { OrgLink } from '@/features/organizations';
 import { RulesSection } from '@/features/rules';
 import { api } from '@/lib/api';
-import type { Page, Role, SuppressionEntry, SuppressionList, UserRow } from '@/lib/types';
+import type { Page, SuppressionEntry, SuppressionList, UserRow } from '@/lib/types';
 import { cn, fmtDate, fmtDateTime } from '@/lib/utils';
 
 // ─── Blacklists ────────────────────────────────────────────────────────────────
@@ -130,7 +131,11 @@ export function AdminPage() {
   const toast = useToast();
   const [creating, setCreating] = useState(false);
   const [resetting, setResetting] = useState<UserRow | null>(null);
-  const [form, setForm] = useState({ email: '', name: '', role: 'growth' as Role, password: '' });
+  const [access, setAccess] = useState<UserRow | null>(null);
+  const roles = useRoles();
+  const roleById = new Map(roles.data?.map((r) => [r.id, r]));
+  const defaultRoleId = roles.data?.find((r) => r.isSystem && r.level === 'growth')?.id ?? '';
+  const [form, setForm] = useState({ email: '', name: '', roleId: '', password: '' });
   const [auditPage, setAuditPage] = useState(1);
   const usersQ = useQuery({ queryKey: ['users'], queryFn: () => api<UserRow[]>('/api/admin/users') });
   const auditQ = useQuery({
@@ -139,17 +144,18 @@ export function AdminPage() {
     placeholderData: keepPreviousData,
   });
   const create = useMutation({
-    mutationFn: () => api('/api/admin/users', { method: 'POST', body: form }),
+    mutationFn: () => api('/api/admin/users', { method: 'POST', body: { ...form, roleId: form.roleId || defaultRoleId } }),
     onSuccess: () => {
       toast('Utilisateur créé.');
       setCreating(false);
-      setForm({ email: '', name: '', role: 'growth', password: '' });
+      setForm({ email: '', name: '', roleId: '', password: '' });
       qc.invalidateQueries({ queryKey: ['users'] });
+      qc.invalidateQueries({ queryKey: ['roles'] });
     },
     onError: (e) => toast(e.message, 'error'),
   });
   const update = useMutation({
-    mutationFn: ({ id, ...body }: { id: string; role?: Role; isActive?: boolean; unlock?: boolean }) => api(`/api/admin/users/${id}`, { method: 'PATCH', body }),
+    mutationFn: ({ id, ...body }: { id: string; isActive?: boolean; unlock?: boolean }) => api(`/api/admin/users/${id}`, { method: 'PATCH', body }),
     onSuccess: () => { toast('Utilisateur mis à jour.'); qc.invalidateQueries({ queryKey: ['users'] }); },
     onError: (e) => toast(e.message, 'error'),
   });
@@ -159,7 +165,7 @@ export function AdminPage() {
 
   return (
     <>
-      <PageHeader title="Administration" subtitle="Utilisateurs, rôles et journal d’audit." actions={<Button variant="primary" onClick={() => setCreating(true)}><UserPlus size={14} /> Nouvel utilisateur</Button>} />
+      <PageHeader title="Administration" subtitle="Utilisateurs, rôles, pages visibles et journal d’audit." actions={<Button variant="primary" onClick={() => setCreating(true)}><UserPlus size={14} /> Nouvel utilisateur</Button>} />
       <Card
         title="Utilisateurs"
         className="mb-4"
@@ -178,12 +184,14 @@ export function AdminPage() {
                 <tr key={u.id} className={cn(!u.isActive && 'opacity-50')}>
                   <td className="px-4 py-2"><p className="font-medium">{u.name}</p><p className="text-[11px] text-muted">{u.email}</p></td>
                   <td className="px-4 py-2">
-                    <Select value={u.role} disabled={u.id === me.id} onChange={(e) => update.mutate({ id: u.id, role: e.target.value as Role })} aria-label="Rôle">
-                      {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
-                    </Select>
+                    <p>{(u.roleId && roleById.get(u.roleId)?.label) ?? ROLE_LABELS[u.role]}</p>
+                    <p className="text-[11px] text-muted">
+                      {u.role === 'admin' ? 'Toutes les pages' : u.hiddenPages.length > 0 ? `${u.hiddenPages.length} page${u.hiddenPages.length > 1 ? 's' : ''} masquée${u.hiddenPages.length > 1 ? 's' : ''} en plus` : ROLE_LABELS[u.role]}
+                    </p>
                   </td>
                   <td className="px-4 py-2 text-xs text-muted">{u.lastLoginAt ? `Connexion ${fmtDateTime(u.lastLoginAt)}` : 'Jamais connecté'}</td>
                   <td className="px-4 py-2 text-right">
+                    <Button size="sm" variant="ghost" onClick={() => setAccess(u)}><ShieldCheck size={12} /> Accès</Button>
                     {u.lockedUntil && new Date(u.lockedUntil) > new Date() && (
                       <Button size="sm" variant="ghost" onClick={() => update.mutate({ id: u.id, unlock: true })}><Lock size={12} /> Déverrouiller</Button>
                     )}
@@ -202,6 +210,7 @@ export function AdminPage() {
           <Skeleton className="m-3 h-24" />
         )}
       </Card>
+      <RolesCard />
       <SettingsCard />
       <DemoDataCard />
       <Card title="Journal d’audit (immuable)">
@@ -222,6 +231,7 @@ export function AdminPage() {
           <Button size="sm" variant="ghost" disabled={(auditQ.data?.rows.length ?? 0) < 25} onClick={() => setAuditPage(auditPage + 1)}>Plus anciens</Button>
         </div>
       </Card>
+      <UserAccessDialog user={access} selfId={me.id} onClose={() => setAccess(null)} />
       <ResetPasswordDialog user={resetting} onClose={() => { setResetting(null); qc.invalidateQueries({ queryKey: ['users'] }); }} />
       <Dialog
         open={creating}
@@ -235,9 +245,10 @@ export function AdminPage() {
           <div><Label>Email</Label><Input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
           <div>
             <Label>Rôle</Label>
-            <Select className="w-full" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value as Role })}>
-              {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
+            <Select className="w-full" value={form.roleId || defaultRoleId} onChange={(e) => setForm({ ...form, roleId: e.target.value })}>
+              {roles.data?.map((r) => <option key={r.id} value={r.id}>{r.label} · {ROLE_LABELS[r.level]}</option>)}
             </Select>
+            <p className="mt-1 text-[11px] text-muted">Pages à masquer pour cette personne : bouton « Accès » après la création.</p>
           </div>
           <div><Label>Mot de passe initial</Label><Input type="password" autoComplete="new-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></div>
         </div>
@@ -258,8 +269,8 @@ export function ComingSoon({ title, phase, children }: { title: string; phase: n
   );
 }
 
-export function ForbiddenPage() {
-  return <Card><EmptyState title="Accès réservé aux administrateurs" /></Card>;
+export function ForbiddenPage({ title = 'Accès réservé aux administrateurs' }: { title?: string }) {
+  return <Card><EmptyState title={title} /></Card>;
 }
 export type { Page };
 

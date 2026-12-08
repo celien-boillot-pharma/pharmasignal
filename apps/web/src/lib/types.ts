@@ -1,4 +1,4 @@
-import type { Contribution, HardTriggerResult, Role, ScoringConfig, Temperature } from '@pg/shared';
+import type { Contribution, HardTriggerResult, PageKey, Role, ScoringConfig, Temperature } from '@pg/shared';
 
 export type { Contribution, Role, ScoringConfig, Temperature };
 
@@ -7,6 +7,9 @@ export interface Me {
   email: string;
   name: string;
   role: Role;
+  /** Pages this user sees (ADR 0019). */
+  pages: PageKey[];
+  roleLabel: string | null;
   csrfToken: string;
 }
 
@@ -184,6 +187,8 @@ export interface UserRow {
   email: string;
   name: string;
   role: Role;
+  roleId: string | null;
+  hiddenPages: string[];
   isActive: boolean;
   lastLoginAt: string | null;
   lockedUntil: string | null;
@@ -196,4 +201,15 @@ export interface ImpactPreview {
   transitions: Record<string, number>;
   after: Record<Temperature, number>;
   samples: Array<{ id: string; name: string; from: Temperature; to: Temperature; totalFrom: number; totalTo: number }>;
+}
+
+/** Custom role (ADR 0019). */
+export interface AppRole {
+  id: string;
+  label: string;
+  description: string | null;
+  level: Role;
+  pages: string[];
+  isSystem: boolean;
+  userCount: number;
 }

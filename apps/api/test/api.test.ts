@@ -5,7 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import { auditLog, connectors, contacts, createDb, credentials, organizations, purgeTestArtifacts, pushItems, suppressionEntries, users, type Db } from '@pg/db';
 import { createHmac } from 'node:crypto';
 import { meetingChannel } from '../src/routes/meetings.js';
-import { DEFAULT_SCORING_CONFIG } from '@pg/shared';
+import { DEFAULT_SCORING_CONFIG, PAGE_KEYS } from '@pg/shared';
 import { buildApp } from '../src/app.js';
 import { decryptSecret, encryptSecret } from '../src/crypto.js';
 import { loadEnv } from '../src/env.js';
@@ -184,6 +184,43 @@ describe.skipIf(!hasDb)('API (integration, local dev DB)', () => {
     expect((await app.inject({ method: 'POST', url: '/api/groupements/sync', headers: h })).statusCode).toBe(403);
     expect((await app.inject({ method: 'PATCH', url: '/api/groupements/00000000-0000-0000-0000-000000000000', headers: h, payload: { followUp: 'ras' } })).statusCode).toBe(403);
     expect((await app.inject({ method: 'GET', url: '/api/groupements/export.csv', headers: h })).statusCode).toBe(403);
+  });
+
+  it('hides pages through custom roles and per-person exceptions, server-side (ADR 0019)', async () => {
+    const h = { cookie: admin.cookie, origin, 'x-csrf-token': admin.csrf };
+    const pages = PAGE_KEYS.filter((k) => k !== 'crosssell');
+    const role = await app.inject({ method: 'POST', url: '/api/admin/roles', headers: h, payload: { label: `Sans cross-sell ${RUN}`, level: 'growth', pages } });
+    expect(role.statusCode).toBe(200);
+    const roleId = role.json<{ id: string }>().id;
+    const email = `noxs-${RUN}@example.test`;
+    const password = 'Growth-1234567';
+    const created = await app.inject({ method: 'POST', url: '/api/admin/users', headers: h, payload: { email, name: 'Sans cross-sell', roleId, password } });
+    expect(created.statusCode).toBe(200);
+    const userId = created.json<{ id: string }>().id;
+
+    const u = await login(email, password);
+    expect(u.res.json<{ pages: string[] }>().pages).not.toContain('crosssell');
+    const uh = { cookie: u.cookie, origin, 'x-csrf-token': u.csrf };
+    const hidden = await app.inject({ method: 'GET', url: '/api/crosssell', headers: uh });
+    expect(hidden.statusCode).toBe(403);
+    expect(hidden.json()).toMatchObject({ error: 'page_hidden' });
+    expect((await app.inject({ method: 'GET', url: '/api/groupements', headers: uh })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'GET', url: '/api/organizations', headers: uh })).statusCode).toBe(200); // shared data
+
+    // A per-person exception applies at once, without logging out.
+    expect((await app.inject({ method: 'PATCH', url: `/api/admin/users/${userId}`, headers: h, payload: { hiddenPages: ['groupements'] } })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'GET', url: '/api/groupements', headers: uh })).statusCode).toBe(403);
+
+    // Guards: a role in use cannot be deleted; a built-in role keeps its level; non-admins cannot manage roles.
+    expect((await app.inject({ method: 'DELETE', url: `/api/admin/roles/${roleId}`, headers: h })).statusCode).toBe(409);
+    const roles = (await app.inject({ method: 'GET', url: '/api/admin/roles', headers: h })).json<Array<{ id: string; level: string; isSystem: boolean }>>();
+    const adminRole = roles.find((r) => r.isSystem && r.level === 'admin')!;
+    expect((await app.inject({ method: 'PATCH', url: `/api/admin/roles/${adminRole.id}`, headers: h, payload: { level: 'reader' } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'GET', url: '/api/admin/roles', headers: uh })).statusCode).toBe(403);
+
+    // Clean up: back to the built-in role, then the custom role can go.
+    expect((await app.inject({ method: 'PATCH', url: `/api/admin/users/${userId}`, headers: h, payload: { role: 'growth', hiddenPages: [], isActive: false } })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'DELETE', url: `/api/admin/roles/${roleId}`, headers: h })).statusCode).toBe(200);
   });
 
   it('requires the typed confirmation to purge demo data', async () => {

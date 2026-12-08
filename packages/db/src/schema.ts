@@ -14,6 +14,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import type { Contribution, EnrichmentFact, EnrichmentHook, HardTriggerResult, ScoringConfig } from '@pg/shared';
 
 const id = () => uuid('id').primaryKey().defaultRandom();
@@ -35,7 +36,12 @@ export const users = pgTable(
     email: text('email').notNull(),
     name: text('name').notNull(),
     passwordHash: text('password_hash').notNull(),
+    /** Permission level (what the user may do). Kept in sync with the level of `roleId` when one is set. */
     role: text('role', { enum: ['admin', 'growth', 'reader'] }).notNull(),
+    /** Custom role (ADR 0019): which pages the user sees. Null = every page allowed by the level. */
+    roleId: uuid('role_id').references((): AnyPgColumn => appRoles.id),
+    /** Per-user exceptions: pages hidden for this person on top of the role. */
+    hiddenPages: text('hidden_pages').array().notNull().default(sql`'{}'::text[]`),
     isActive: boolean('is_active').notNull().default(true),
     failedLoginCount: integer('failed_login_count').notNull().default(0),
     lockedUntil: timestamp('locked_until', { withTimezone: true }),
@@ -43,6 +49,23 @@ export const users = pgTable(
     ...timestamps,
   },
   (t) => [uniqueIndex('users_email_lower_uq').on(sql`lower(${t.email})`)],
+);
+
+/** Custom roles (ADR 0019): a permission level plus the pages people with this role see. */
+export const appRoles = pgTable(
+  'app_roles',
+  {
+    id: id(),
+    label: text('label').notNull(),
+    description: text('description'),
+    level: text('level', { enum: ['admin', 'growth', 'reader'] }).notNull(),
+    /** Visible page keys (see APP_PAGES). Ignored for the admin level, which always sees everything. */
+    pages: text('pages').array().notNull().default(sql`'{}'::text[]`),
+    /** Built-in role (Admin, Growth, Lecture): can be edited but not deleted. */
+    isSystem: boolean('is_system').notNull().default(false),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex('app_roles_label_lower_uq').on(sql`lower(${t.label})`)],
 );
 
 export const sessions = pgTable(

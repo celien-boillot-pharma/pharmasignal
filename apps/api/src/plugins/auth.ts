@@ -1,8 +1,8 @@
 import fp from 'fastify-plugin';
 import { and, eq, gt } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import { auditLog, sessions, users, type Db } from '@pg/db';
-import type { Role } from '@pg/shared';
+import { appRoles, auditLog, sessions, users, type Db } from '@pg/db';
+import { pageForApi, visiblePages, type PageKey, type Role } from '@pg/shared';
 import { randomToken, sha256 } from '../crypto.js';
 
 export const SESSION_COOKIE = 'pg_session';
@@ -14,6 +14,9 @@ export interface SessionUser {
   email: string;
   name: string;
   role: Role;
+  /** Pages this user sees (ADR 0019): the API of a hidden page is refused. */
+  pages: PageKey[];
+  roleLabel: string | null;
   sessionId: string;
   csrfToken: string;
 }
@@ -90,14 +93,15 @@ export const authPlugin = fp(
       if (token) {
         const now = new Date();
         const [row] = await app.db
-          .select({ s: sessions, u: users })
+          .select({ s: sessions, u: users, r: { label: appRoles.label, pages: appRoles.pages } })
           .from(sessions)
           .innerJoin(users, eq(users.id, sessions.userId))
+          .leftJoin(appRoles, eq(appRoles.id, users.roleId))
           .where(and(eq(sessions.id, sha256(token)), gt(sessions.expiresAt, now)))
           .limit(1);
         const absoluteOk = row && now.getTime() - row.s.createdAt.getTime() < SESSION_ABSOLUTE_MS;
         if (row && absoluteOk && row.u.isActive) {
-          req.user = { id: row.u.id, email: row.u.email, name: row.u.name, role: row.u.role, sessionId: row.s.id, csrfToken: row.s.csrfToken };
+          req.user = { id: row.u.id, email: row.u.email, name: row.u.name, role: row.u.role, pages: visiblePages(row.u.role, row.r?.pages, row.u.hiddenPages), roleLabel: row.r?.label ?? null, sessionId: row.s.id, csrfToken: row.s.csrfToken };
           if (now.getTime() - row.s.lastSeenAt.getTime() > 5 * 60_000) {
             await app.db
               .update(sessions)
@@ -110,6 +114,8 @@ export const authPlugin = fp(
       if (auth === 'public') return;
       if (!req.user) return reply.code(401).send({ error: 'unauthenticated', message: 'Connexion requise.' });
       if (!auth.includes(req.user.role)) return reply.code(403).send({ error: 'forbidden', message: 'Droits insuffisants.' });
+      const page = pageForApi(req.url);
+      if (page && !req.user.pages.includes(page)) return reply.code(403).send({ error: 'page_hidden', message: 'Cette page n’est pas accessible avec votre rôle.' });
 
       // CSRF: SameSite=Lax cookie + Origin check + double-submit token on every mutating request.
       if (MUTATING.has(req.method)) {

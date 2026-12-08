@@ -3,9 +3,10 @@ import { Leaf } from 'lucide-react';
 import { createContext, useContext, useState, type FormEvent, type ReactNode } from 'react';
 import { Button, Input, Label } from '@/components/ui';
 import { api, ApiError, setCsrfToken } from '@/lib/api';
+import type { PageKey } from '@pg/shared';
 import type { Me, Role } from '@/lib/types';
 
-const AuthCtx = createContext<{ me: Me; logout: () => void; can: (...roles: Role[]) => boolean } | null>(null);
+const AuthCtx = createContext<{ me: Me; logout: () => void; can: (...roles: Role[]) => boolean; sees: (page: PageKey | null | undefined) => boolean } | null>(null);
 
 export const useAuth = () => {
   const ctx = useContext(AuthCtx);
@@ -56,7 +57,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }
   if (!me.data) return <LoginPage />;
   const m = me.data;
-  return <AuthCtx.Provider value={{ me: m, logout, can: (...roles) => roles.includes(m.role) }}>{children}</AuthCtx.Provider>;
+  return <AuthCtx.Provider value={{ me: m, logout, can: (...roles) => roles.includes(m.role), sees: (page) => !page || (m.pages ?? []).includes(page) }}>{children}</AuthCtx.Provider>;
 }
 
 function LoginPage() {

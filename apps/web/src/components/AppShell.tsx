@@ -34,14 +34,14 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { ROLE_LABELS } from '@pg/shared';
+import { pageForPath, ROLE_LABELS } from '@pg/shared';
 import { useAuth } from '@/features/auth';
 import { ChangePasswordDialog } from '@/features/password';
 import { api } from '@/lib/api';
 import type { OrgRow, Page } from '@/lib/types';
 import { cn, fmtAgo } from '@/lib/utils';
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger, Popover, PopoverContent, PopoverTrigger, Sheet } from './primitives';
-import { Dialog, TemperatureBadge } from './ui';
+import { Card, Dialog, EmptyState, TemperatureBadge } from './ui';
 
 type NavItem = { to: string; label: string; icon: LucideIcon; key?: string; admin?: boolean; badge?: 'pushes' | 'identity'; section: string };
 
@@ -109,10 +109,10 @@ function usePersistentBool(key: string, initial: boolean): [boolean, (v: boolean
 const useNavCounts = () => useQuery({ queryKey: ['nav-counts'], queryFn: () => api<{ pushes: number; identity: number }>('/api/nav-counts'), refetchInterval: 60_000 });
 
 function NavLinks({ collapsed, onNavigate }: { collapsed?: boolean; onNavigate?: () => void }) {
-  const { can } = useAuth();
+  const { can, sees } = useAuth();
   const path = useRouterState({ select: (s) => s.location.pathname });
   const counts = useNavCounts();
-  const items = NAV.filter((n) => !n.admin || can('admin'));
+  const items = NAV.filter((n) => (!n.admin || can('admin')) && sees(pageForPath(n.to)));
   const sections = [...new Set(items.map((n) => n.section))];
   return (
     <nav className="space-y-3" aria-label="Navigation principale">
@@ -214,7 +214,8 @@ const SHORTCUTS: Array<[string, string]> = [
 ];
 
 export function AppShell() {
-  const { me, logout, can } = useAuth();
+  const { me, logout, can, sees } = useAuth();
+  const currentPath = useRouterState({ select: (s) => s.location.pathname });
   const { dark, toggle } = useTheme();
   const [collapsed, setCollapsed] = usePersistentBool('pg-sidebar-collapsed', false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -251,7 +252,7 @@ export function AppShell() {
         return;
       }
       const combo = prefix ? `${prefix} ${e.key}` : e.key;
-      const hit = NAV.find((n) => n.key === combo && (!n.admin || can('admin')));
+      const hit = NAV.find((n) => n.key === combo && (!n.admin || can('admin')) && sees(pageForPath(n.to)));
       clearTimeout(timer);
       if (hit) {
         navigate({ to: hit.to });
@@ -263,7 +264,7 @@ export function AppShell() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [navigate, can]);
+  }, [navigate, can, sees]);
 
   const userMenu = (
     <Menu>
@@ -273,7 +274,7 @@ export function AppShell() {
           {!collapsed && (
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[13px] font-medium">{me.name}</span>
-              <span className="block truncate text-[11px] text-muted">{ROLE_LABELS[me.role]}</span>
+              <span className="block truncate text-[11px] text-muted">{me.roleLabel ?? ROLE_LABELS[me.role]}</span>
             </span>
           )}
         </button>
@@ -351,7 +352,8 @@ export function AppShell() {
         </header>
         <main className="min-w-0 flex-1 overflow-y-auto">
           <div className="mx-auto max-w-[1440px] px-4 py-5 md:px-6">
-            <Outlet />
+            {/* ADR 0019: a page hidden by the role is refused here too (and its API by the server). */}
+            {sees(pageForPath(currentPath)) ? <Outlet /> : <Card><EmptyState title="Cette page n’est pas accessible avec votre rôle">Demandez à un administrateur si vous en avez besoin.</EmptyState></Card>}
           </div>
         </main>
       </div>
@@ -384,7 +386,7 @@ const groupCls = 'text-[11px] text-muted [&_[cmdk-group-heading]]:px-2 [&_[cmdk-
 
 function CommandPalette({ open, onOpenChange, onHelp, onTheme }: { open: boolean; onOpenChange: (o: boolean) => void; onHelp: () => void; onTheme: () => void }) {
   const navigate = useNavigate();
-  const { can, logout } = useAuth();
+  const { can, sees, logout } = useAuth();
   const [q, setQ] = useState('');
   const results = useQuery({
     queryKey: ['palette', q],
@@ -448,7 +450,7 @@ function CommandPalette({ open, onOpenChange, onHelp, onTheme }: { open: boolean
           </Command.Group>
         )}
         <Command.Group heading="Navigation" className={groupCls}>
-          {NAV.filter((n) => (!n.admin || can('admin')) && match(n.label)).map((n) => (
+          {NAV.filter((n) => (!n.admin || can('admin')) && sees(pageForPath(n.to)) && match(n.label)).map((n) => (
             <Command.Item key={n.to} value={`nav-${n.to}`} onSelect={() => go(n.to)} className={itemCls}>
               <n.icon size={14} />
               {n.label}
