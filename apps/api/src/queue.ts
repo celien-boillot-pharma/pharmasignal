@@ -9,7 +9,7 @@ export const syncQueue = (key: string): string => `sync.${key.replace(/[^a-z0-9_
 async function getBoss(url: string): Promise<PgBoss> {
   if (boss) return boss;
   starting ??= (async () => {
-    const b = new PgBoss({ connectionString: url, schema: 'pgboss', supervise: false, schedule: false });
+    const b = new PgBoss({ connectionString: url, schema: 'pgboss', supervise: false, schedule: false, max: 2 }); // send-only: 2 connections are enough
     b.on('error', () => {});
     await b.start();
     boss = b;

@@ -6,7 +6,8 @@ cd "$(dirname "$0")/.." || exit 1
 export PATH="$HOME/.local/node/bin:$PATH"
 SUPA=$(grep -E '^SUPABASE_DATABASE_URL=' .env | head -1 | cut -d= -f2-)
 [ -z "$SUPA" ] && { echo "SUPABASE_DATABASE_URL absent du .env"; exit 1; }
-export DATABASE_URL="$SUPA" PG_POOL_MAX=5
+# Supabase session pooler: 15 clients in all, shared with the website. Worker = 4 (app) + 3 (pg-boss).
+export DATABASE_URL="$SUPA" PG_POOL_MAX=4 PGBOSS_POOL_MAX=3
 echo "Worker → Supabase (base en ligne). Ctrl-C deux fois pour arrêter."
 # Restarts by itself after a crash or a lost network (e.g. the Mac woke up from sleep).
 while true; do

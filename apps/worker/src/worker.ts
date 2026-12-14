@@ -13,7 +13,9 @@ const MASTER_KEY = process.env.MASTER_KEY;
 if (!DATABASE_URL || !MASTER_KEY) throw new Error('DATABASE_URL and MASTER_KEY are required');
 
 const { db, pool } = createDb(DATABASE_URL);
-const boss = new PgBoss({ connectionString: DATABASE_URL, schema: 'pgboss' });
+// pg-boss opens 10 connections by default: with the app pool that hits the Supabase session pooler limit (15) and
+// starves the website. Keep it small (PGBOSS_POOL_MAX, default 3).
+const boss = new PgBoss({ connectionString: DATABASE_URL, schema: 'pgboss', max: Number(process.env.PGBOSS_POOL_MAX ?? 3) || 3 });
 boss.on('error', (e) => console.error('[pg-boss]', e.message));
 await boss.start();
 
