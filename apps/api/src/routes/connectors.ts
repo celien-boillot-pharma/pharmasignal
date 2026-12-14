@@ -1,5 +1,5 @@
 import cronParser from 'cron-parser';
-import { and, desc, eq, like, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, like, sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { randomBytes } from 'node:crypto';
@@ -59,12 +59,16 @@ export const connectorRoutes: FastifyPluginAsyncZod<{ env: Env }> = async (app, 
         .selectDistinctOn([syncRuns.connectorKey], { key: syncRuns.connectorKey, status: syncRuns.status, startedAt: syncRuns.startedAt, finishedAt: syncRuns.finishedAt, readCount: syncRuns.readCount, error: syncRuns.error })
         .from(syncRuns)
         .orderBy(syncRuns.connectorKey, desc(syncRuns.startedAt)),
-      app.db.select().from(systemState).where(eq(systemState.key, 'worker')),
+      app.db.select().from(systemState).where(inArray(systemState.key, ['worker', 'runner'])),
     ]);
     const runByKey = new Map(lastRuns.map((r) => [r.key, r]));
-    const w = worker[0];
+    const w = worker.find((x) => x.key === 'worker');
+    // Scheduled one-shot runs (GitHub Actions, ADR 0021): last run and the connectors that failed in it.
+    const r = worker.find((x) => x.key === 'runner');
+    const rv = (r?.value ?? {}) as { failed?: string[] };
     return {
       worker: { alive: !!w && Date.now() - w.updatedAt.getTime() < 150_000, lastSeen: w?.updatedAt ?? null },
+      runner: r ? { lastRunAt: r.updatedAt, failed: rv.failed ?? [], recent: Date.now() - r.updatedAt.getTime() < 26 * 3_600_000 } : null,
       connectors: rows.map((c) => {
         const cat = catalogFor(c);
         const secrets = Object.fromEntries(

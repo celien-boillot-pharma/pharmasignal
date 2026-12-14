@@ -81,6 +81,17 @@ Fonctionnement : l'API vérifie la signature (HMAC-SHA256 sur le corps brut, tol
 - La durée bloquée se règle dans **Connecteurs → Brevo → Durée de la séquence de relance** (8 j par défaut). Si l'automation Brevo change (nombre d'emails, délais), il faut l'ajuster.
 - Recommandé : ajouter dans Brevo une condition de sortie « RDV pris » à l'automation, pour ne plus relancer quelqu'un qui a déjà réservé.
 
+## Synchros planifiées par GitHub Actions (ADR 0021)
+- Mise en place (une fois) : GitHub → dépôt → Settings → Secrets and variables → Actions → « New repository secret » :
+  `DATABASE_URL` (l'adresse du pooler Supabase, comme `SUPABASE_DATABASE_URL` dans le `.env`) et `MASTER_KEY`.
+- Lancer à la main : onglet **Actions** → « Synchros planifiées » → **Run workflow** (champ vide = tout ; sinon par ex. `hubspot webflow`).
+- Horaires : 7 h (tout + instantané des scores), 12 h et 17 h (Webflow, lemlist). Heure d'hiver ; +1 h en été.
+- Un passage en échec (croix rouge, email de GitHub) : ouvrir le passage, étape « Synchros », lire la ligne `ÉCHEC`.
+  Les autres connecteurs ont quand même tourné.
+- En local, la même chose : `pnpm cli sync:run` (ou `pnpm cli sync:run hubspot`).
+- Ne pas laisser tourner en même temps le worker résident (`scripts/worker-supabase.sh`) : les deux se partageraient
+  les 15 connexions du pooler Supabase.
+
 ## Supabase + Vercel (ADR 0017)
 
 1. **Migrations sur Supabase** (depuis le Mac), avec l'URI du pooler en mode *session* (Supabase → Connect) :
