@@ -17,6 +17,7 @@ import {
 
 const hasDb = !!process.env.DATABASE_URL;
 const STAMP = String(Date.now()).slice(-7);
+const sleep = async () => undefined;
 const task: HubspotActionParams = { kind: 'task', taskType: 'CALL', priority: 'HIGH', dueDate: '2026-12-10', subject: 'Appeler {{nom}}', body: 'Angle : {{angle}}' };
 
 describe('HubSpot action templates and dates (ADR 0020)', () => {
@@ -74,15 +75,15 @@ describe.skipIf(!hasDb)('HubSpot actions from cross-sell (integration, local dev
     const bodies: unknown[] = [];
     const fetchImpl = (async (url: string, init: RequestInit) => {
       bodies.push({ url, body: JSON.parse(String(init.body)) });
-      return new Response(JSON.stringify({ status: 'COMPLETE', results: [{ id: '555' }] }), { status: 201 });
+      return new Response(JSON.stringify({ id: '555' }), { status: 201 });
     }) as unknown as typeof fetch;
     const now = new Date();
-    const r = await executeHubspotAction(db, { source: 'crosssell', ids: [ids.ok!], params: task, userId, dryRunEnv: 'false', token: async () => 'tok', fetchImpl, now });
+    const r = await executeHubspotAction(db, { source: 'crosssell', ids: [ids.ok!], params: task, userId, dryRunEnv: 'false', token: async () => 'tok', fetchImpl, sleep, now });
     expect(r.counts).toMatchObject({ sent: 1 });
-    const sent = bodies[0] as { url: string; body: { inputs: Array<{ properties: Record<string, string>; associations: Array<{ to: { id: string }; types: Array<{ associationTypeId: number }> }> }> } };
-    expect(sent.url).toBe('https://api.hubapi.com/crm/v3/objects/tasks/batch/create');
-    expect(sent.body.inputs[0]!.properties).toMatchObject({ hs_task_type: 'CALL', hs_task_priority: 'HIGH', hs_task_subject: 'Appeler Pharmacie ok', hs_task_body: 'Angle : Moins de périmés', hs_timestamp: '2026-12-10T08:00:00.000Z' });
-    expect(sent.body.inputs[0]!.associations).toEqual([{ to: { id: `9${STAMP}1` }, types: [{ associationCategory: 'HUBSPOT_DEFINED', associationTypeId: 192 }] }]);
+    const sent = bodies[0] as { url: string; body: { properties: Record<string, string>; associations: Array<{ to: { id: string }; types: Array<{ associationTypeId: number }> }> } };
+    expect(sent.url).toBe('https://api.hubapi.com/crm/v3/objects/tasks');
+    expect(sent.body.properties).toMatchObject({ hs_task_type: 'CALL', hs_task_priority: 'HIGH', hs_task_subject: 'Appeler Pharmacie ok', hs_task_body: 'Angle : Moins de périmés', hs_timestamp: '2026-12-10T08:00:00.000Z' });
+    expect(sent.body.associations).toEqual([{ to: { id: `9${STAMP}1` }, types: [{ associationCategory: 'HUBSPOT_DEFINED', associationTypeId: 192 }] }]);
     const [item] = await db.select().from(hubspotActionItems).where(eq(hubspotActionItems.batchId, r.batchId));
     expect([item!.status, item!.hubspotObjectId]).toEqual(['sent', '555']);
 
@@ -94,9 +95,36 @@ describe.skipIf(!hasDb)('HubSpot actions from cross-sell (integration, local dev
 
   it('reports HubSpot refusals row by row, with the missing scope', async () => {
     const fetchImpl = (async () => new Response(JSON.stringify({ message: 'This app hasn\'t been granted all required scopes' }), { status: 403 })) as unknown as typeof fetch;
-    const r = await executeHubspotAction(db, { source: 'crosssell', ids: [ids.ok!], params: { kind: 'note', body: 'Note {{nom}}' }, userId, dryRunEnv: 'false', token: async () => 'tok', fetchImpl });
+    const r = await executeHubspotAction(db, { source: 'crosssell', ids: [ids.ok!], params: { kind: 'note', body: 'Note {{nom}}' }, userId, dryRunEnv: 'false', token: async () => 'tok', fetchImpl, sleep });
     expect(r.counts).toMatchObject({ failed: 1, sent: 0 });
     expect(r.items[0]!.reason).toMatch(/Droit manquant.*403/);
+    // A clean refusal created nothing: the same note can be sent again.
+    expect((await resolveCrossSellTargets(db, [ids.ok!], { kind: 'note', body: 'x' }))[0]!.status).toBe('ready');
+  });
+
+  it('a timeout leaves the row « unknown » and blocks a resend until checked in HubSpot', async () => {
+    const params: HubspotActionParams = { kind: 'task', taskType: 'EMAIL', dueDate: '2026-12-10', subject: 'Écrire à {{nom}}', body: 'x' };
+    const fetchImpl = (async () => Promise.reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))) as unknown as typeof fetch;
+    const r = await executeHubspotAction(db, { source: 'crosssell', ids: [ids.ok!], params, userId, dryRunEnv: 'false', token: async () => 'tok', fetchImpl, sleep });
+    expect(r.counts).toMatchObject({ unknown: 1, sent: 0, pending: 0 });
+    const [item] = await db.select().from(hubspotActionItems).where(eq(hubspotActionItems.batchId, r.batchId));
+    expect(item!.status).toBe('unknown');
+    const again = await resolveCrossSellTargets(db, [ids.ok!], params);
+    expect([again[0]!.status, again[0]!.reason]).toEqual(['duplicate', expect.stringMatching(/incertain.*vérifiez/)]);
+  });
+
+  it('two sends at the same time (double click) create the task only once', async () => {
+    const params: HubspotActionParams = { kind: 'task', taskType: 'TODO', dueDate: '2026-12-10', subject: 'Relancer {{nom}}', body: 'x' };
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls++;
+      await new Promise((res) => setTimeout(res, 50));
+      return new Response(JSON.stringify({ id: String(700 + calls) }), { status: 201 });
+    }) as unknown as typeof fetch;
+    const run = () => executeHubspotAction(db, { source: 'crosssell', ids: [ids.ok!], params, userId, dryRunEnv: 'false', token: async () => 'tok', fetchImpl, sleep });
+    const [a, b] = await Promise.all([run(), run()]);
+    expect(calls).toBe(1);
+    expect([a.counts.sent + b.counts.sent, a.counts.skipped + b.counts.skipped]).toEqual([1, 1]);
   });
 
   it('refuses a real run without a connected HubSpot', async () => {

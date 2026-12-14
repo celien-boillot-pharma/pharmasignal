@@ -668,11 +668,13 @@
 ---
 
 - **Écriture (ADR 0020, « Envoyer vers HubSpot » depuis Cross-sell)** : vérifié sur developers.hubspot.com le 08/12/2026.
-  - `POST /crm/v3/objects/tasks/batch/create` et `POST /crm/v3/objects/notes/batch/create` : `{ inputs: [{ properties, associations: [{ to: { id }, types: [{ associationCategory: "HUBSPOT_DEFINED", associationTypeId }] }] }] }`. Réponse 201 (tout créé) ou 207 (en partie, `errors[]`), `results[].id`.
+  - Utilisé : `POST /crm/v3/objects/tasks` et `POST /crm/v3/objects/notes`, une ligne par appel : `{ properties, associations: [{ to: { id }, types: [{ associationCategory: "HUBSPOT_DEFINED", associationTypeId }] }] }` → 201 avec l'`id`.
+  - Écarté (vérifié le 08/12/2026) : `batch/create`. La doc ne garantit ni l'ordre de `results[]` ni à quel input se rapporte une erreur 207 (`errors[]` sans index). `objectWriteTraceId` existe en entrée et dans les résultats, mais son renvoi n'est pas documenté. Le nombre maximal d'inputs n'est pas documenté.
+  - Limites (doc « usage guidelines ») : app privée, 100 requêtes / 10 s (Free/Starter), 190 (Pro/Enterprise). En-têtes `X-HubSpot-RateLimit-*`, pas de `Retry-After` documenté.
   - Tâche : `hs_timestamp` (échéance, obligatoire), `hs_task_subject`, `hs_task_body`, `hs_task_type` (`CALL` | `EMAIL` | `TODO`), `hs_task_priority` (`LOW` | `MEDIUM` | `HIGH`), `hs_task_status` (`NOT_STARTED`), `hubspot_owner_id` (l'`id` du propriétaire, pas son `userId`). Note : `hs_timestamp`, `hs_note_body` (≤ 65 536 caractères).
   - Types d'association : tâche→contact 204, tâche→entreprise 192, note→contact 202, note→entreprise 190.
   - Propriétaires : `GET /crm/v3/owners?limit=100&after=…`, scope `crm.objects.owners.read`.
-  - **À VÉRIFIER** : le nombre maximum d'éléments par appel batch (non documenté, l'outil en envoie 100), et le nom exact des scopes d'écriture des tâches et des notes (les encadrés « Required scopes » ne s'affichent pas). En cas de 403, l'outil affiche le message de HubSpot, qui nomme le droit manquant.
+  - Scopes listés par la doc : `crm.objects.tasks.write`, `crm.objects.notes.write`, `crm.objects.owners.read`. **À VÉRIFIER** sur la clé : la doc les donne parmi des alternatives. En cas de 403, l'outil affiche le message de HubSpot, qui nomme le droit manquant.
   - Garde-fou : rien n'est écrit tant que `HUBSPOT_WRITE_DRY_RUN` n'est pas à `false`.
 
 ### Brevo

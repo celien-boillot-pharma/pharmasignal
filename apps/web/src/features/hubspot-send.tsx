@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, CircleSlash, FlaskConical, Send, XCircle } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { AlertTriangle, CheckCircle2, CircleSlash, FlaskConical, Send, XCircle } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { Badge, Button, Dialog, Input, Label, Select, Skeleton, useToast } from '@/components/ui';
 import { api } from '@/lib/api';
 import { cn, fmtAgo } from '@/lib/utils';
@@ -39,8 +39,9 @@ interface Preview {
 interface SendResult {
   batchId: string;
   dryRun: boolean;
-  counts: { selected: number; sent: number; simulated: number; skipped: number; failed: number };
-  items: Array<{ sourceId: string; name: string; city: string | null; status: 'sent' | 'simulated' | 'skipped' | 'failed'; reason: string | null; hubspotObjectId: string | null }>;
+  /** unknown: HubSpot gave no clear answer (the row may exist: check before resending). Absent on older sends. */
+  counts: { selected: number; sent: number; simulated: number; skipped: number; failed: number; unknown?: number; pending?: number };
+  items: Array<{ sourceId: string; name: string; city: string | null; status: 'sent' | 'simulated' | 'skipped' | 'failed' | 'unknown' | 'pending'; reason: string | null; hubspotObjectId: string | null }>;
 }
 
 const TASK_TYPES = { CALL: 'Appeler', EMAIL: 'Envoyer un email', TODO: 'À faire' } as const;
@@ -105,6 +106,8 @@ export function HubspotSendDialog({ ids, open, onClose, onDone }: { ids: string[
     onSuccess: setPreview,
     onError: (e) => toast(e.message, 'error'),
   });
+  // Blocks a second click before React re-renders the disabled button (the server also refuses duplicates).
+  const sending = useRef(false);
   const send = useMutation({
     mutationFn: () => api<SendResult>('/api/crosssell/hubspot/send', { method: 'POST', body: { ...body(), confirm: true } }),
     onSuccess: (r) => {
@@ -112,8 +115,17 @@ export function HubspotSendDialog({ ids, open, onClose, onDone }: { ids: string[
       qc.invalidateQueries({ queryKey: ['hubspot-history'] });
       toast(r.dryRun ? `Simulation : ${r.counts.simulated} ${p.kind === 'task' ? 'tâches' : 'notes'} auraient été créées.` : `${r.counts.sent} ${p.kind === 'task' ? 'tâches' : 'notes'} créées dans HubSpot.`);
     },
-    onError: (e) => toast(e.message, 'error'),
+    onError: (e) => {
+      toast(`${e.message} : vérifiez « Derniers envois » avant de relancer (les lignes déjà parties ne seront pas renvoyées).`, 'error');
+      qc.invalidateQueries({ queryKey: ['hubspot-history'] });
+    },
+    onSettled: () => { sending.current = false; },
   });
+  const startSend = () => {
+    if (sending.current) return;
+    sending.current = true;
+    send.mutate();
+  };
   const set = <K extends keyof Params>(k: K, v: Params[K]) => { setP({ ...p, [k]: v }); setPreview(null); };
   const dryRun = preview?.dryRun ?? owners.data?.dryRun ?? true;
   const noun = p.kind === 'task' ? 'tâche' : 'note';
@@ -124,9 +136,9 @@ export function HubspotSendDialog({ ids, open, onClose, onDone }: { ids: string[
   ) : preview ? (
     <>
       <Button variant="ghost" onClick={() => setPreview(null)}>Modifier</Button>
-      <Button variant="primary" disabled={ready === 0 || send.isPending} onClick={() => send.mutate()}>
+      <Button variant="primary" disabled={ready === 0 || send.isPending} onClick={startSend}>
         {dryRun ? <FlaskConical size={13} /> : <Send size={13} />}
-        {send.isPending ? 'Envoi…' : dryRun ? `Simuler ${ready} ${noun}${ready > 1 ? 's' : ''}` : `Créer ${ready} ${noun}${ready > 1 ? 's' : ''} dans HubSpot`}
+        {send.isPending ? (dryRun ? 'Simulation…' : `Envoi en cours (≈ ${Math.max(1, Math.ceil(ready / 8))} s)…`) : dryRun ? `Simuler ${ready} ${noun}${ready > 1 ? 's' : ''}` : `Créer ${ready} ${noun}${ready > 1 ? 's' : ''} dans HubSpot`}
       </Button>
     </>
   ) : (
@@ -192,7 +204,7 @@ export function HubspotSendDialog({ ids, open, onClose, onDone }: { ids: string[
                 {history.data.slice(0, 4).map((h) => (
                   <li key={h.id}>
                     {fmtAgo(h.createdAt)} · {h.by ?? '—'} · {h.kind === 'task' ? `${TASK_TYPES[(h.params.taskType ?? 'CALL') as Params['taskType']]}` : 'Note'} ·{' '}
-                    {h.dryRun ? `${h.counts.simulated} simulée(s)` : `${h.counts.sent} créée(s)`}{h.counts.failed ? `, ${h.counts.failed} en échec` : ''}
+                    {h.dryRun ? `${h.counts.simulated} simulée(s)` : `${h.counts.sent} créée(s)`}{h.counts.failed ? `, ${h.counts.failed} en échec` : ''}{h.counts.unknown ? `, ${h.counts.unknown} à vérifier` : ''}{h.counts.pending ? `, ${h.counts.pending} interrompue(s)` : ''}
                   </li>
                 ))}
               </ul>
@@ -241,11 +253,17 @@ function ResultView({ r, noun }: { r: SendResult; noun: string }) {
         {r.dryRun ? <Badge tone="warm">{r.counts.simulated} simulée(s)</Badge> : <Badge tone="brand">{r.counts.sent} créée(s)</Badge>}
         {r.counts.skipped > 0 && <Badge>{r.counts.skipped} ignorée(s)</Badge>}
         {r.counts.failed > 0 && <Badge tone="danger">{r.counts.failed} en échec</Badge>}
+        {!!r.counts.unknown && <Badge tone="warm">{r.counts.unknown} à vérifier dans HubSpot</Badge>}
       </div>
+      {!!r.counts.unknown && (
+        <p className="text-[12px] text-muted">
+          HubSpot n’a pas répondu clairement pour ces lignes : la {noun} existe peut-être déjà. Elles ne seront pas renvoyées automatiquement ; vérifiez dans HubSpot.
+        </p>
+      )}
       <ul className="max-h-72 divide-y divide-border overflow-y-auto rounded-md border border-border text-[12px]">
         {r.items.map((it) => (
           <li key={it.sourceId} className="flex items-start gap-2 px-2 py-1.5">
-            {it.status === 'sent' ? <CheckCircle2 size={13} className="mt-0.5 shrink-0 text-brand" /> : it.status === 'failed' ? <XCircle size={13} className="mt-0.5 shrink-0 text-danger" /> : <CircleSlash size={13} className="mt-0.5 shrink-0 text-muted" />}
+            {it.status === 'sent' ? <CheckCircle2 size={13} className="mt-0.5 shrink-0 text-brand" /> : it.status === 'failed' ? <XCircle size={13} className="mt-0.5 shrink-0 text-danger" /> : it.status === 'unknown' || it.status === 'pending' ? <AlertTriangle size={13} className="mt-0.5 shrink-0 text-warm" /> : <CircleSlash size={13} className="mt-0.5 shrink-0 text-muted" />}
             <span className="min-w-0 flex-1"><b>{it.name}</b>{it.city ? ` · ${it.city}` : ''}{it.reason && <span className="block text-muted">{it.reason}</span>}</span>
             {it.hubspotObjectId && <span className="shrink-0 text-muted" title={`Identifiant HubSpot de la ${noun}`}>n° {it.hubspotObjectId}</span>}
           </li>

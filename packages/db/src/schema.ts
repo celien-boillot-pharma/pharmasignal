@@ -807,7 +807,8 @@ export const hubspotActionItems = pgTable(
     hubspotContactId: text('hubspot_contact_id'),
     /** Same action on the same target → skipped for a while (see DEDUP_DAYS). */
     dedupKey: text('dedup_key').notNull(),
-    status: text('status', { enum: ['sent', 'simulated', 'skipped', 'failed'] }).notNull(),
+    /** pending = recorded before the HubSpot call; unknown = no clear answer (may exist in HubSpot). Both block a resend. */
+    status: text('status', { enum: ['sent', 'simulated', 'skipped', 'failed', 'unknown', 'pending'] }).notNull(),
     reason: text('reason'),
     hubspotObjectId: text('hubspot_object_id'),
     ...timestamps,

@@ -23,7 +23,16 @@
 
 ## Conséquences
 - La clé de service HubSpot doit recevoir les droits d'écriture des tâches et des notes, et `crm.objects.owners.read`.
-- Réponse 207 (lot créé en partie) : HubSpot ne dit pas quelle ligne a échoué ; l'outil marque le lot en échec avec le
-  message et demande de vérifier dans HubSpot avant de relancer, plutôt que de supposer.
+- **Fiabilité (révision du 14/12/2026)** : la doc HubSpot ne garantit ni l'ordre des résultats d'un `batch/create` ni à
+  quelle ligne correspond une erreur 207. L'outil crée donc **une tâche ou une note par appel** (environ 8 par seconde, sous
+  la limite de 100 requêtes par 10 s) : chaque ligne a son propre id ou sa propre erreur. 200 lignes prennent environ 30 s.
+  - Avant tout appel, sous un verrou Postgres (`pg_advisory_xact_lock`), les lignes sont enregistrées en `pending` et les
+    doublons revérifiés : un double clic ou deux personnes en même temps ne créent la tâche qu'une fois.
+  - Chaque résultat est enregistré dès qu'il arrive : `sent`, `failed` (HubSpot a refusé, rien n'a été créé, on peut
+    relancer) ou `unknown` (délai dépassé, réseau, erreur 5xx : la tâche existe peut-être).
+  - Une 429 est réessayée 3 fois au maximum (1 s, 2 s, 4 s + aléa). Les cas `unknown` ne sont **jamais** réessayés.
+  - `pending` (envoi interrompu) et `unknown` bloquent l'envoi de la même action pendant 14 jours, comme `sent`, avec un
+    message « vérifiez dans HubSpot ».
+  - Délai maximal de 20 s par appel, liste des propriétaires comprise.
 - Phase 2 envisagée : mise à jour de propriétés en liste blanche, ajout à une liste statique, et le même bouton sur
   Officines, Listes, Groupements et Signaux.

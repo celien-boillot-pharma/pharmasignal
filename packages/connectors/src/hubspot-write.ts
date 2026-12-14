@@ -4,19 +4,19 @@
  * Every call re-checks the guard: HUBSPOT_WRITE_DRY_RUN must be explicitly 'false'.
  *
  * Verified on developers.hubspot.com (08/12/2026, docs/SOURCES.md):
- * - POST /crm/v3/objects/tasks/batch/create and /crm/v3/objects/notes/batch/create
- *   body { inputs: [{ properties, associations: [{ to: { id }, types: [{ associationCategory: 'HUBSPOT_DEFINED', associationTypeId }] }] }] }
- *   → 201 (all created) or 207 (some failed: errors[]), results[].id.
+ * - POST /crm/v3/objects/tasks and /crm/v3/objects/notes, body { properties, associations: [{ to: { id }, types: [{ associationCategory:
+ *   'HUBSPOT_DEFINED', associationTypeId }] }] } → 201 with the object `id`. We do NOT use batch/create: its docs guarantee neither
+ *   the order of results nor which input a 207 error belongs to.
+ * - Rate limit: 100 requests / 10 s per private app on the smallest plans; 429 = not processed (retried with backoff + jitter).
  * - Task: hs_timestamp (due date, ISO or ms, required), hs_task_subject, hs_task_body, hs_task_type (EMAIL | CALL | TODO),
  *   hs_task_priority (LOW | MEDIUM | HIGH), hs_task_status (NOT_STARTED), hubspot_owner_id (owner `id`, not `userId`).
  * - Note: hs_timestamp (required), hs_note_body (≤ 65 536 chars), hubspot_owner_id.
  * - Association type ids: task→contact 204, task→company 192, note→contact 202, note→company 190.
  * - GET /crm/v3/owners?limit=100&after=… → results[] { id, email, firstName, lastName, archived } (scope crm.objects.owners.read).
- * À VÉRIFIER: max inputs per batch call (not documented; we send 100) and the exact write scopes for tasks and notes.
+ * Scopes listed by the docs: crm.objects.tasks.write, crm.objects.notes.write, crm.objects.owners.read (to be confirmed on the key).
  */
 
 const BASE = 'https://api.hubapi.com';
-export const HUBSPOT_BATCH_SIZE = 100;
 
 export const ASSOC = {
   task: { contact: 204, company: 192 },
@@ -50,8 +50,6 @@ export interface NoteInput extends ActivityTarget {
   at: Date;
   ownerId: string | null;
 }
-
-export type WriteResult = { ref: string; ok: true; id: string } | { ref: string; ok: false; error: string };
 
 const assoc = (kind: 'task' | 'note', t: ActivityTarget) =>
   [
@@ -92,9 +90,33 @@ function explain(status: number, text: string): string {
   return `HubSpot ${status} : ${msg}`;
 }
 
-async function post(token: string, path: string, body: unknown, fetchImpl: typeof fetch): Promise<{ status: number; text: string }> {
+export const REQUEST_TIMEOUT_MS = 20_000;
+/** Pause between two creations: ~8/s, under the 100 requests / 10 s of the smallest private-app plan. */
+export const MIN_SPACING_MS = 125;
+export const MAX_RETRIES_429 = 3;
+
+/**
+ * Outcome of one creation:
+ * - ok: created, with its HubSpot id;
+ * - failed: HubSpot refused it (4xx): nothing was created, the row can be sent again;
+ * - unknown: no clear answer (timeout, network, 5xx): it MAY exist in HubSpot, so it must be checked before any new try.
+ */
+export type WriteResult =
+  | { ref: string; ok: true; id: string | null }
+  | { ref: string; ok: false; unknown: boolean; error: string };
+
+export interface WriteOptions {
+  fetchImpl?: typeof fetch;
+  /** Called after each row, so the caller can save progress as it goes. */
+  onResult?: (r: WriteResult) => Promise<void> | void;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+async function postOnce(token: string, path: string, body: unknown, fetchImpl: typeof fetch) {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 30_000);
+  const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
   try {
     const res = await fetchImpl(`${BASE}${path}`, {
       method: 'POST',
@@ -102,59 +124,72 @@ async function post(token: string, path: string, body: unknown, fetchImpl: typeo
       body: JSON.stringify(body),
       signal: ctrl.signal,
     });
-    return { status: res.status, text: await res.text() };
+    return { status: res.status, text: await res.text(), interval: Number(res.headers?.get?.('x-hubspot-ratelimit-interval-milliseconds')) || 0 };
   } finally {
     clearTimeout(timer);
   }
 }
 
+/** One creation, retried only when HubSpot says « too many requests » (429: the request was not processed). */
+async function createOne(kind: 'tasks' | 'notes', token: string, ref: string, payload: unknown, fetchImpl: typeof fetch, sleep: (ms: number) => Promise<void>): Promise<WriteResult> {
+  for (let attempt = 0; ; attempt++) {
+    let r: { status: number; text: string; interval: number };
+    try {
+      r = await postOnce(token, `/crm/v3/objects/${kind}`, payload, fetchImpl);
+    } catch (e) {
+      const timeout = (e as Error).name === 'AbortError';
+      return { ref, ok: false, unknown: true, error: `${timeout ? 'HubSpot n’a pas répondu à temps' : `Réseau : ${(e as Error).message}`}. Vérifiez dans HubSpot avant de relancer.` };
+    }
+    if (r.status >= 200 && r.status < 300) {
+      try {
+        const id = (JSON.parse(r.text) as { id?: string | number }).id;
+        return { ref, ok: true, id: id == null ? null : String(id) };
+      } catch {
+        return { ref, ok: true, id: null };
+      }
+    }
+    if (r.status === 429 && attempt < MAX_RETRIES_429) {
+      const base = Math.max(r.interval || 0, 1000 * 2 ** attempt);
+      await sleep(base + Math.floor(Math.random() * 400));
+      continue;
+    }
+    if (r.status >= 500) return { ref, ok: false, unknown: true, error: `${explain(r.status, r.text)}. Vérifiez dans HubSpot avant de relancer.` };
+    return { ref, ok: false, unknown: false, error: explain(r.status, r.text) };
+  }
+}
+
 /**
- * Creates the activities in batches of 100, in the order given. HubSpot does not echo our refs, so results are matched
- * by position when the whole batch succeeds (201); on a partial success (207) the unmatched rows are reported as failed
- * with HubSpot's error, so nothing is ever claimed as created without an id.
+ * Creates the activities ONE BY ONE (HubSpot does not document the order of batch results nor which input a batch error
+ * belongs to, so a batch could attach an id to the wrong pharmacy or hide a partial creation). Max 200 rows per send,
+ * paced under the rate limit; each row gets its own exact outcome.
  */
-async function createBatch<T extends ActivityTarget>(
+async function createAll<T extends ActivityTarget>(
   kind: 'tasks' | 'notes',
   token: string,
   items: T[],
   toPayload: (t: T) => unknown,
   dryRunEnv: string | undefined,
-  fetchImpl: typeof fetch,
+  opts: WriteOptions,
 ): Promise<WriteResult[]> {
   assertHubspotWriteAllowed(dryRunEnv);
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const sleep = opts.sleep ?? realSleep;
   const out: WriteResult[] = [];
-  for (let i = 0; i < items.length; i += HUBSPOT_BATCH_SIZE) {
-    const chunk = items.slice(i, i + HUBSPOT_BATCH_SIZE);
-    let r: { status: number; text: string };
-    try {
-      r = await post(token, `/crm/v3/objects/${kind}/batch/create`, { inputs: chunk.map(toPayload) }, fetchImpl);
-    } catch (e) {
-      for (const t of chunk) out.push({ ref: t.ref, ok: false, error: `Réseau : ${(e as Error).message}` });
-      continue;
-    }
-    if (r.status === 201 || r.status === 200 || r.status === 207) {
-      const j = JSON.parse(r.text) as { results?: Array<{ id: string }>; errors?: Array<{ message?: string }> };
-      const results = j.results ?? [];
-      if (results.length === chunk.length) {
-        chunk.forEach((t, k) => out.push({ ref: t.ref, ok: true, id: String(results[k]!.id) }));
-      } else {
-        // Partial: HubSpot gives ids without saying which input they belong to. Report the batch honestly.
-        const err = j.errors?.map((e) => e.message).filter(Boolean).join(' · ').slice(0, 300) || 'création partielle';
-        for (const t of chunk) out.push({ ref: t.ref, ok: false, error: `Lot partiellement créé (${results.length}/${chunk.length}) : ${err}. Vérifiez dans HubSpot avant de relancer.` });
-      }
-    } else {
-      const err = explain(r.status, r.text);
-      for (const t of chunk) out.push({ ref: t.ref, ok: false, error: err });
-    }
+  for (let i = 0; i < items.length; i++) {
+    if (i > 0) await sleep(MIN_SPACING_MS);
+    const t = items[i]!;
+    const r = await createOne(kind, token, t.ref, toPayload(t), fetchImpl, sleep);
+    out.push(r);
+    await opts.onResult?.(r);
   }
   return out;
 }
 
-export const createHubspotTasks = (token: string, tasks: TaskInput[], dryRunEnv: string | undefined, fetchImpl: typeof fetch = fetch) =>
-  createBatch('tasks', token, tasks, taskPayload, dryRunEnv, fetchImpl);
+export const createHubspotTasks = (token: string, tasks: TaskInput[], dryRunEnv: string | undefined, opts: WriteOptions = {}) =>
+  createAll('tasks', token, tasks, taskPayload, dryRunEnv, opts);
 
-export const createHubspotNotes = (token: string, notes: NoteInput[], dryRunEnv: string | undefined, fetchImpl: typeof fetch = fetch) =>
-  createBatch('notes', token, notes, notePayload, dryRunEnv, fetchImpl);
+export const createHubspotNotes = (token: string, notes: NoteInput[], dryRunEnv: string | undefined, opts: WriteOptions = {}) =>
+  createAll('notes', token, notes, notePayload, dryRunEnv, opts);
 
 export interface HubspotOwner {
   id: string;
@@ -168,7 +203,7 @@ export async function listHubspotOwners(token: string, fetchImpl: typeof fetch =
   let after: string | undefined;
   for (let page = 0; page < 20; page++) {
     const url = `${BASE}/crm/v3/owners?limit=100&archived=false${after ? `&after=${encodeURIComponent(after)}` : ''}`;
-    const res = await fetchImpl(url, { headers: { authorization: `Bearer ${token}`, accept: 'application/json' } });
+    const res = await fetchImpl(url, { headers: { authorization: `Bearer ${token}`, accept: 'application/json' }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
     const text = await res.text();
     if (!res.ok) throw new Error(explain(res.status, text));
     const j = JSON.parse(text) as { results?: Array<{ id: string; email?: string; firstName?: string; lastName?: string; archived?: boolean }>; paging?: { next?: { after?: string } } };

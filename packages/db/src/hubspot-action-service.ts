@@ -109,22 +109,33 @@ export async function resolveCrossSellTargets(db: Db, ids: string[], params: Hub
     return { ...base, status: 'ready', reason: null };
   });
 
-  // Same action already sent (or simulated) recently on the same HubSpot record.
-  const keys = targets.filter((t) => t.status === 'ready').map((t) => dedupKey(params, t.hubspotCompanyId, t.hubspotContactId));
-  if (keys.length) {
-    const since = new Date(now.getTime() - DEDUP_DAYS * 86_400_000);
-    const done = await db
-      .select({ k: hubspotActionItems.dedupKey, at: hubspotActionItems.createdAt })
-      .from(hubspotActionItems)
-      .where(and(inArray(hubspotActionItems.dedupKey, keys), eq(hubspotActionItems.status, 'sent'), gt(hubspotActionItems.createdAt, since)));
-    const doneKeys = new Map(done.map((d) => [d.k, d.at]));
-    for (const t of targets) {
-      const at = t.status === 'ready' ? doneKeys.get(dedupKey(params, t.hubspotCompanyId, t.hubspotContactId)) : undefined;
-      if (at) Object.assign(t, { status: 'duplicate', reason: `Déjà envoyé le ${at.toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris' })}` });
-    }
-  }
+  await markDuplicates(db, targets, params, now);
   const order = new Map(ids.map((id, i) => [id, i]));
   return targets.sort((x, y) => (order.get(x.sourceId) ?? 0) - (order.get(y.sourceId) ?? 0));
+}
+
+/** Statuses that block the same action again: created, being created, or maybe created (to check in HubSpot). */
+const BLOCKING_STATUSES = ['sent', 'pending', 'unknown'] as const;
+type Q = Pick<Db, 'select'>;
+
+/** Same action already sent, in progress or uncertain on the same HubSpot record within DEDUP_DAYS → duplicate. */
+async function markDuplicates(q: Q, targets: ActionTarget[], params: HubspotActionParams, now: Date): Promise<void> {
+  const keys = targets.filter((t) => t.status === 'ready').map((t) => dedupKey(params, t.hubspotCompanyId, t.hubspotContactId));
+  if (!keys.length) return;
+  const since = new Date(now.getTime() - DEDUP_DAYS * 86_400_000);
+  const done = await q
+    .select({ k: hubspotActionItems.dedupKey, at: hubspotActionItems.createdAt, status: hubspotActionItems.status })
+    .from(hubspotActionItems)
+    .where(and(inArray(hubspotActionItems.dedupKey, keys), inArray(hubspotActionItems.status, [...BLOCKING_STATUSES]), gt(hubspotActionItems.createdAt, since)));
+  const doneKeys = new Map(done.map((d) => [d.k, d]));
+  for (const t of targets) {
+    const d = t.status === 'ready' ? doneKeys.get(dedupKey(params, t.hubspotCompanyId, t.hubspotContactId)) : undefined;
+    if (!d) continue;
+    const day = d.at.toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris' });
+    const reason =
+      d.status === 'sent' ? `Déjà envoyé le ${day}` : d.status === 'pending' ? `Envoi en cours ou interrompu (${day}) : vérifiez dans HubSpot` : `Résultat incertain le ${day} : vérifiez dans HubSpot`;
+    Object.assign(t, { status: 'duplicate', reason });
+  }
 }
 
 /** 09:00 Paris on the given day (both winter and summer time). */
@@ -140,6 +151,15 @@ export class HubspotActionError extends Error {
   }
 }
 
+type ItemStatus = 'sent' | 'simulated' | 'skipped' | 'failed' | 'unknown' | 'pending';
+
+/**
+ * Safe against double clicks, crashes and HubSpot hiccups:
+ * 1. under a Postgres lock, re-check duplicates and record every row as « pending » BEFORE writing to HubSpot
+ *    (a second send started meanwhile sees them and skips them);
+ * 2. create the rows one by one and save each outcome as it comes (sent / failed / unknown);
+ * 3. a row left « pending » (crash, timeout) or « unknown » keeps blocking the same action: check HubSpot before resending.
+ */
 export async function executeHubspotAction(
   db: Db,
   opts: {
@@ -151,6 +171,7 @@ export async function executeHubspotAction(
     /** Only read when the run is real. */
     token: () => Promise<string | null>;
     fetchImpl?: typeof fetch;
+    sleep?: (ms: number) => Promise<void>;
     now?: Date;
   },
 ) {
@@ -159,64 +180,96 @@ export async function executeHubspotAction(
   const dryRun = opts.dryRunEnv !== 'false';
   const token = dryRun ? null : await opts.token();
   if (!dryRun && !token) throw new HubspotActionError('not_connected', 'Mode réel actif mais HubSpot n’est pas connecté (jeton + test réussi requis).');
-
-  const targets = await resolveCrossSellTargets(db, opts.ids, opts.params, now);
-  const ready = targets.filter((t) => t.status === 'ready');
   const p = opts.params;
-  const results = new Map<string, WriteResult>();
-  if (!dryRun && ready.length) {
-    const list =
-      p.kind === 'task'
-        ? await createHubspotTasks(
-            token!,
-            ready.map((t) => ({
-              ref: t.sourceId,
-              contactId: t.hubspotContactId,
-              companyId: t.hubspotCompanyId,
-              subject: renderTemplate(p.subject ?? 'Appeler {{nom}}', t.vars),
-              body: renderTemplate(p.body, t.vars),
-              type: p.taskType ?? 'CALL',
-              priority: p.priority ?? 'MEDIUM',
-              dueAt: parisNineAm(p.dueDate ?? now.toISOString().slice(0, 10)),
-              ownerId: p.ownerId ?? null,
-            })),
-            opts.dryRunEnv,
-            opts.fetchImpl,
-          )
-        : await createHubspotNotes(
-            token!,
-            ready.map((t) => ({ ref: t.sourceId, contactId: t.hubspotContactId, companyId: t.hubspotCompanyId, body: renderTemplate(p.body, t.vars), at: now, ownerId: p.ownerId ?? null })),
-            opts.dryRunEnv,
-            opts.fetchImpl,
-          );
-    for (const r of list) results.set(r.ref, r);
-  }
 
-  const items = targets.map((t) => {
-    const r = results.get(t.sourceId);
-    const status = t.status !== 'ready' ? 'skipped' : dryRun ? 'simulated' : r?.ok ? 'sent' : 'failed';
-    const reason = t.status !== 'ready' ? t.reason : dryRun ? 'Simulation : rien n’a été écrit dans HubSpot' : r && !r.ok ? r.error : null;
-    return {
+  const targets = await resolveCrossSellTargets(db, opts.ids, p, now);
+  const { batchId, rows } = await db.transaction(async (tx) => {
+    // One send at a time: a concurrent send waits here, then sees this one's « pending » rows as duplicates.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('hubspot_action_send'))`);
+    await markDuplicates(tx, targets, p, now);
+    const items = targets.map((t) => ({
       sourceId: t.sourceId,
       organizationId: t.organizationId,
       hubspotCompanyId: t.hubspotCompanyId,
       hubspotContactId: t.hubspotContactId,
       dedupKey: dedupKey(p, t.hubspotCompanyId, t.hubspotContactId),
-      status: status as 'sent' | 'simulated' | 'skipped' | 'failed',
-      reason,
-      hubspotObjectId: r?.ok ? r.id : null,
-    };
-  });
-  const counts = { selected: targets.length, sent: 0, simulated: 0, skipped: 0, failed: 0 };
-  for (const it of items) counts[it.status]++;
-
-  const batch = await db.transaction(async (tx) => {
+      status: (t.status !== 'ready' ? 'skipped' : dryRun ? 'simulated' : 'pending') as ItemStatus,
+      reason: t.status !== 'ready' ? t.reason : dryRun ? 'Simulation : rien n’a été écrit dans HubSpot' : 'Envoi en cours',
+    }));
     const [b] = await tx
       .insert(hubspotActionBatches)
-      .values({ source: opts.source, kind: p.kind, params: p, dryRun, createdBy: opts.userId, counts })
-      .returning();
-    if (items.length) await tx.insert(hubspotActionItems).values(items.map((it) => ({ ...it, batchId: b!.id })));
-    return b!;
+      .values({ source: opts.source, kind: p.kind, params: p, dryRun, createdBy: opts.userId, counts: countOf(items) })
+      .returning({ id: hubspotActionBatches.id });
+    const ins = items.length ? await tx.insert(hubspotActionItems).values(items.map((it) => ({ ...it, batchId: b!.id }))).returning({ id: hubspotActionItems.id }) : [];
+    return { batchId: b!.id, rows: items.map((it, i) => ({ ...it, id: ins[i]!.id, hubspotObjectId: null as string | null })) };
   });
-  return { batchId: batch.id, dryRun, counts, items: items.map((it, i) => ({ ...it, name: targets[i]!.name, city: targets[i]!.city })) };
+
+  const pending = rows.map((r, i) => ({ r, t: targets[i]! })).filter((x) => x.r.status === 'pending');
+  if (pending.length) {
+    const byRef = new Map(pending.map((x) => [x.r.id, x.r]));
+    const onResult = async (res: WriteResult) => {
+      const row = byRef.get(res.ref)!;
+      row.status = res.ok ? 'sent' : res.unknown ? 'unknown' : 'failed';
+      row.reason = res.ok ? null : res.error;
+      row.hubspotObjectId = res.ok ? res.id : null;
+      try {
+        await db.update(hubspotActionItems).set({ status: row.status, reason: row.reason, hubspotObjectId: row.hubspotObjectId, updatedAt: new Date() }).where(eq(hubspotActionItems.id, row.id));
+      } catch {
+        // The row stays « pending » in the database, which keeps blocking a resend: safe. The answer below is still exact.
+      }
+    };
+    const wopts = { fetchImpl: opts.fetchImpl, sleep: opts.sleep, onResult };
+    try {
+      if (p.kind === 'task') {
+        await createHubspotTasks(
+          token!,
+          pending.map(({ r, t }) => ({
+            ref: r.id,
+            contactId: t.hubspotContactId,
+            companyId: t.hubspotCompanyId,
+            subject: renderTemplate(p.subject ?? 'Appeler {{nom}}', t.vars),
+            body: renderTemplate(p.body, t.vars),
+            type: p.taskType ?? 'CALL',
+            priority: p.priority ?? 'MEDIUM',
+            dueAt: parisNineAm(p.dueDate ?? now.toISOString().slice(0, 10)),
+            ownerId: p.ownerId ?? null,
+          })),
+          opts.dryRunEnv,
+          wopts,
+        );
+      } else {
+        await createHubspotNotes(
+          token!,
+          pending.map(({ r, t }) => ({ ref: r.id, contactId: t.hubspotContactId, companyId: t.hubspotCompanyId, body: renderTemplate(p.body, t.vars), at: now, ownerId: p.ownerId ?? null })),
+          opts.dryRunEnv,
+          wopts,
+        );
+      }
+    } finally {
+      await db.update(hubspotActionBatches).set({ counts: countOf(rows), updatedAt: new Date() }).where(eq(hubspotActionBatches.id, batchId)).catch(() => undefined);
+    }
+  }
+
+  return {
+    batchId,
+    dryRun,
+    counts: countOf(rows),
+    items: rows.map((r, i) => ({
+      sourceId: r.sourceId,
+      organizationId: r.organizationId,
+      hubspotCompanyId: r.hubspotCompanyId,
+      hubspotContactId: r.hubspotContactId,
+      status: r.status,
+      reason: r.reason,
+      hubspotObjectId: r.hubspotObjectId,
+      name: targets[i]!.name,
+      city: targets[i]!.city,
+    })),
+  };
+}
+
+function countOf(items: Array<{ status: ItemStatus }>) {
+  const c = { selected: items.length, sent: 0, simulated: 0, skipped: 0, failed: 0, unknown: 0, pending: 0 };
+  for (const it of items) c[it.status]++;
+  return c;
 }
