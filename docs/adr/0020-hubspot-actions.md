@@ -22,7 +22,7 @@
 - Le client d'écriture est isolé (`@pg/connectors/hubspot-write`), hors du registre des connecteurs (lecture seule).
 
 ## Conséquences
-- La clé de service HubSpot doit recevoir les droits d'écriture des tâches et des notes, et `crm.objects.owners.read`.
+- La clé de service HubSpot doit recevoir `crm.objects.contacts.write` (création des tâches et des notes, selon la doc HubSpot) et `crm.objects.owners.read`.
 - **Fiabilité (révision du 14/12/2026)** : la doc HubSpot ne garantit ni l'ordre des résultats d'un `batch/create` ni à
   quelle ligne correspond une erreur 207. L'outil crée donc **une tâche ou une note par appel** (environ 8 par seconde, sous
   la limite de 100 requêtes par 10 s) : chaque ligne a son propre id ou sa propre erreur. 200 lignes prennent environ 30 s.

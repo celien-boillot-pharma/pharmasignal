@@ -674,7 +674,7 @@
   - Tâche : `hs_timestamp` (échéance, obligatoire), `hs_task_subject`, `hs_task_body`, `hs_task_type` (`CALL` | `EMAIL` | `TODO`), `hs_task_priority` (`LOW` | `MEDIUM` | `HIGH`), `hs_task_status` (`NOT_STARTED`), `hubspot_owner_id` (l'`id` du propriétaire, pas son `userId`). Note : `hs_timestamp`, `hs_note_body` (≤ 65 536 caractères).
   - Types d'association : tâche→contact 204, tâche→entreprise 192, note→contact 202, note→entreprise 190.
   - Propriétaires : `GET /crm/v3/owners?limit=100&after=…`, scope `crm.objects.owners.read`.
-  - Scopes listés par la doc : `crm.objects.tasks.write`, `crm.objects.notes.write`, `crm.objects.owners.read`. **À VÉRIFIER** sur la clé : la doc les donne parmi des alternatives. En cas de 403, l'outil affiche le message de HubSpot, qui nomme le droit manquant.
+  - Scopes (vérifié le 14/12/2026, encadré « Scope requirements » des guides Tasks et Notes) : créer une tâche ou une note demande **`crm.objects.contacts.write`** ; il n'existe pas de scope `crm.objects.tasks.write` ni `crm.objects.notes.write` sélectionnable. Lire les utilisateurs : `crm.objects.owners.read`. En cas de 403, l'outil affiche le message de HubSpot, qui nomme le droit manquant.
   - Garde-fou : rien n'est écrit tant que `HUBSPOT_WRITE_DRY_RUN` n'est pas à `false`.
 
 ### Brevo

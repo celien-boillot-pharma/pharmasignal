@@ -13,7 +13,7 @@
  * - Note: hs_timestamp (required), hs_note_body (≤ 65 536 chars), hubspot_owner_id.
  * - Association type ids: task→contact 204, task→company 192, note→contact 202, note→company 190.
  * - GET /crm/v3/owners?limit=100&after=… → results[] { id, email, firstName, lastName, archived } (scope crm.objects.owners.read).
- * Scopes listed by the docs: crm.objects.tasks.write, crm.objects.notes.write, crm.objects.owners.read (to be confirmed on the key).
+ * Scopes (tasks and notes guides, 14/12/2026): crm.objects.contacts.write creates tasks and notes; owners need crm.objects.owners.read.
  */
 
 const BASE = 'https://api.hubapi.com';
