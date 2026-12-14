@@ -1,0 +1,67 @@
+# Scheduled syncs without a resident worker (ADR 0021): GitHub runs `pnpm cli sync:run` and stops.
+# Secrets to add in GitHub → Settings → Secrets and variables → Actions: DATABASE_URL (Supabase pooler URL), MASTER_KEY.
+name: Synchros planifiées
+
+on:
+  schedule:
+    - cron: '0 6 * * *'   # 07:00 Paris (08:00 in summer): every connector + daily score snapshot
+    - cron: '0 11 * * *'  # 12:00 Paris: light run (simulator, forms, lemlist)
+    - cron: '0 16 * * *'  # 17:00 Paris: light run
+  workflow_dispatch:
+    inputs:
+      connectors:
+        description: 'Connecteurs à lancer, séparés par des espaces (vide = tous les connecteurs actifs). Ex. : hubspot webflow'
+        required: false
+        default: ''
+
+# Never two runs at once: a new one waits for the current one.
+concurrency:
+  group: pharmasignal-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      MASTER_KEY: ${{ secrets.MASTER_KEY }}
+      PG_POOL_MAX: '3'
+      # Same guards as everywhere: nothing is pushed to lemlist, no « Auto » scenario sends.
+      LEMLIST_DRY_RUN: 'true'
+      AUTO_PUSH_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Vérifier les secrets
+        run: |
+          if [ -z "$DATABASE_URL" ] || [ -z "$MASTER_KEY" ]; then
+            echo "::error::Ajoutez les secrets DATABASE_URL et MASTER_KEY (Settings → Secrets and variables → Actions)."
+            exit 1
+          fi
+      - name: Synchros
+        working-directory: apps/worker
+        env:
+          # Passed through env, never pasted into the script (no shell injection from the input).
+          EVENT: ${{ github.event_name }}
+          SCHEDULE: ${{ github.event.schedule }}
+          INPUT_KEYS: ${{ inputs.connectors }}
+        run: |
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            if ! printf '%s' "$INPUT_KEYS" | grep -Eq '^[a-z0-9_ ]*$'; then echo "::error::Noms de connecteurs invalides."; exit 1; fi
+            KEYS="$INPUT_KEYS"
+          elif [ "$SCHEDULE" = "0 6 * * *" ]; then
+            KEYS="--snapshot"
+          else
+            KEYS="webflow lemlist"
+          fi
+          # No .env on GitHub: variables come from the job env above.
+          pnpm exec tsx src/cli.ts sync:run $KEYS
