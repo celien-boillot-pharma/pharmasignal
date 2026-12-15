@@ -198,6 +198,21 @@ export const CONNECTOR_CATALOG: readonly ConnectorCatalogEntry[] = [
     fields: [],
     defaultCron: '0 6 * * 1',
   },
+  {
+    key: 'linkedin_apify',
+    label: 'LinkedIn (Apify)',
+    category: 'outbound',
+    availability: 'available',
+    description: 'Qui like ou commente les posts de la page Pharmagreen et des profils de l’équipe (Apify, sans compte LinkedIn). Rattaché aux officines par le nom du contact ; l’équipe Pharmagreen et les pages entreprises sont ignorées. Environ 0,002 $ par post, like ou commentaire lu.',
+    feeds: ['Signal « Engagement sur un post Pharmagreen »', 'File de revue : pharmaciens hors base'],
+    scopes: ['Jeton API Apify (Settings → API & Integrations)'],
+    docsUrl: 'https://apify.com/harvestapi/linkedin-profile-posts',
+    fields: [
+      { key: 'token', label: 'Jeton API Apify', type: 'secret', required: true, help: 'apify.com → Settings → API & Integrations → Personal API token.' },
+      { key: 'targets', label: 'Pages et profils suivis', type: 'text', required: false, placeholder: 'https://www.linkedin.com/company/pharmagreen-france https://www.linkedin.com/in/…', help: 'Adresses LinkedIn séparées par des espaces. Vide : la page Pharmagreen seule.' },
+    ],
+    defaultCron: '0 7 * * *',
+  },
 ];
 
 export const CATALOG_BY_KEY = new Map(CONNECTOR_CATALOG.map((c) => [c.key, c]));

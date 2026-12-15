@@ -54,6 +54,11 @@ export interface SignalFact {
   siret?: string | null;
   email?: string | null;
   phone?: string | null;
+  /**
+   * A person's full name (LinkedIn): matched last, on contacts' « first last » (accents, case and punctuation ignored),
+   * only when the name designates a single pharmacy.
+   */
+  personName?: string | null;
   /** Free text used for identity review when no organization matches (e.g. pharmacy name). */
   label?: string | null;
   evidence: { excerpt?: string; url?: string; value?: string };

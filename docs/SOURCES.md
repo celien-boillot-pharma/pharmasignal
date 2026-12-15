@@ -1122,6 +1122,12 @@
 
 ---
 
+### LinkedIn — engagement sur nos posts via Apify (ADR 0022) — statut : **vérifié (2026-12-15)**
+- Doc : https://apify.com/harvestapi/linkedin-profile-posts, https://apify.com/harvestapi/linkedin-post-reactions, https://apify.com/harvestapi/linkedin-post-comments (schémas d'entrée lus via le MCP Apify, essai réel sur la page Pharmagreen).
+- Appel : `POST https://api.apify.com/v2/acts/{acteur}/run-sync-get-dataset-items?timeout=280`, en-tête `Authorization: Bearer <jeton>`, entrée JSON.
+- Sans compte ni cookie LinkedIn (pages publiques). Prix (offre gratuite) : 0,002 $ par post, réaction ou commentaire ; 5 $ offerts par mois.
+- Limites : LinkedIn ne charge pas plus d'environ 1 200 réactions par post ; un outil tiers peut casser si LinkedIn change ses pages.
+
 ### Phantombuster (API v2)
 
 - **Statut** : ⚠️ partiel. L'API v2 (launch, fetch-output, webhooks) est vérifiée dans la doc officielle. Les tarifs viennent d'un article du centre d'aide officiel daté de mai 2026, la page pricing n'ayant pas pu être lue. Les rate limits ne sont pas documentés.

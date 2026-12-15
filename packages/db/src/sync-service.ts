@@ -86,6 +86,17 @@ export const phoneKey = (p: string | null | undefined): string | null => {
   return d.length >= 9 ? d.slice(-9) : null;
 };
 
+/** « Jean-Éric DUPONT 💊 » → « jean eric dupont » (same normalization as the SQL side); one word only → null. */
+export const nameKey = (v: string | null | undefined): string | null => {
+  const k = (v ?? '')
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z]+/g, ' ')
+    .trim();
+  return k.includes(' ') ? k : null;
+};
+
 export interface ApplyStats {
   meetingsUpserted: number;
   contactsCreated: number;
@@ -250,13 +261,23 @@ export async function applySyncOutput(db: Db, source: string, out: SyncOutput, n
   }
   // Domain → organization (ADR 0002, step 5): only a domain that belongs to a single pharmacy, never a webmail.
   const byDomain = (await emailOwners(db, emailSet)).byDomain;
-  const resolve = (f: { finess?: string | null; siret?: string | null; hubspotCompanyId?: string | null; email?: string | null; phone?: string | null }): string | null =>
+  // Person name → organization (LinkedIn engagement): a contact's « first last », accents / case / punctuation ignored.
+  // A name carried by contacts of several pharmacies is ambiguous and ignored (homonyms).
+  const byName = new Map<string, string | null>();
+  const nameSet = [...new Set(out.signals.map((f) => nameKey(f.personName)).filter(Boolean) as string[])];
+  const contactName = sql<string>`trim(regexp_replace(lower(unaccent(coalesce(${contacts.firstName}, '') || ' ' || coalesce(${contacts.lastName}, ''))), '[^a-z]+', ' ', 'g'))`;
+  for (const part of chunk(nameSet, 1000)) {
+    for (const r of await db.select({ id: contacts.organizationId, k: contactName }).from(contacts).where(and(inArray(contactName, part), isNull(contacts.deletedAt))))
+      byName.set(r.k, byName.has(r.k) && byName.get(r.k) !== r.id ? null : r.id);
+  }
+  const resolve = (f: { finess?: string | null; siret?: string | null; hubspotCompanyId?: string | null; email?: string | null; phone?: string | null; personName?: string | null }): string | null =>
     (f.finess && byFiness.get(f.finess)) ||
     (f.siret && (f.siret.length === 14 ? bySiret.get(f.siret) : bySiren.get(f.siret))) ||
     (f.hubspotCompanyId && byHs.get(f.hubspotCompanyId)) ||
     (f.email && byEmail.get(f.email.toLowerCase())) ||
     (phoneKey(f.phone) && byPhone.get(phoneKey(f.phone)!)) ||
     (f.email && byDomain.get(emailDomain(f.email) ?? '')) ||
+    (nameKey(f.personName) && byName.get(nameKey(f.personName)!)) ||
     null;
 
   // 2-. Known emails (HubSpot contacts with a company, lemlist leads with a FINESS) → non decision-maker contacts.

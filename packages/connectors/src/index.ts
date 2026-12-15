@@ -15,6 +15,7 @@ export * from './mcp-oauth.js';
 export * from './oauth2.js';
 export * from './crosssell-airtable.js';
 import { webflowAdapter } from './webflow.js';
+import { linkedinApifyAdapter } from './linkedin-apify.js';
 import type { ConnectorAdapter } from './types.js';
 
 export * from './types.js';
@@ -24,6 +25,7 @@ export { discoverHubspot, GROWTH_PROPS, toGrowthMeeting, withDefaultMappings } f
 export { classifyTool, listMcpTools, resultJson } from './mcp.js';
 export { mapRppsRow, rppsUrl } from './rpps.js';
 export { groupForms, mapSubmission } from './webflow.js';
+export { isProspectActor, looksLikeOfficine, mapEngagement, parseTargets, postsToRefresh, DEFAULT_LINKEDIN_TARGETS } from './linkedin-apify.js';
 export { mapInvitee, verifyCalendlySignature, type CalInvitee } from './calendly.js';
 export { anthropicClient, researchPharmacy, writeHook, type EnrichTarget, type LlmUsage, type ResearchResult } from './enrich.js';
 export { campaignKey, lemlistCampaignStats, listLemlistCampaigns, type LemlistCampaign, type LemlistCampaignStats } from './lemlist.js';
@@ -36,7 +38,7 @@ export function adapterFor(key: string): ConnectorAdapter | null {
   if (key.startsWith('mcp_')) return mcpAdapter;
   if (key.startsWith('airtable_')) return airtableAdapter;
   return (
-    ({ finess: finessAdapter, hubspot: hubspotAdapter, airtable: airtableAdapter, rpps: rppsAdapter, webflow: webflowAdapter, brevo: brevoAdapter, calendly: calendlyAdapter, anthropic: anthropicAdapter, lemlist: lemlistAdapter, bodacc: bodaccAdapter, recherche_entreprises: rechercheEntreprisesAdapter } as Record<string, ConnectorAdapter>)[key] ?? null
+    ({ finess: finessAdapter, hubspot: hubspotAdapter, airtable: airtableAdapter, rpps: rppsAdapter, webflow: webflowAdapter, brevo: brevoAdapter, calendly: calendlyAdapter, anthropic: anthropicAdapter, lemlist: lemlistAdapter, bodacc: bodaccAdapter, recherche_entreprises: rechercheEntreprisesAdapter, linkedin_apify: linkedinApifyAdapter } as Record<string, ConnectorAdapter>)[key] ?? null
   );
 }
 export { airtableAuth } from './airtable.js';
