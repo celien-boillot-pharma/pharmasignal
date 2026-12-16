@@ -9,6 +9,7 @@ import {
   claimEnrichments,
   connectors,
   createDb,
+  ensureReferenceData,
   pendingMatchCount,
   processAutoBatches,
   recomputeScores,
@@ -92,6 +93,9 @@ try {
         .where(and(eq(syncRuns.status, 'running'), lt(syncRuns.startedAt, new Date(Date.now() - 45 * 60_000))))
         .returning({ key: syncRuns.connectorKey });
       if (stale.length) console.log(`${stale.length} synchro(s) interrompue(s) clôturée(s) : ${stale.map((x) => x.key).join(', ')}`);
+      // New signal types / blacklists shipped with the code reach the live configuration without waiting for the API.
+      const ref = await ensureReferenceData(db);
+      if (ref.signalTypes.length) console.log(`Nouveaux types de signaux ajoutés au scoring : ${ref.signalTypes.join(', ')}`);
       const wanted = args.filter((a) => !a.startsWith('--'));
       const rows = await db.select({ key: connectors.key, enabled: connectors.enabled, cron: connectors.scheduleCron }).from(connectors);
       const keys = wanted.length ? wanted : rows.filter((c) => c.enabled && c.cron).map((c) => c.key);

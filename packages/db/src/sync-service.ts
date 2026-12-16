@@ -122,6 +122,9 @@ const phone9 = (p: string | null) => (p ? p.replace(/\D/g, '').slice(-9) : '');
 export const TRANSFER_WINDOW_DAYS = 120;
 /** A new pharmacy within this distance of one that closed (same commune, same window) is treated as its transfer. */
 export const TRANSFER_MAX_METERS = 1000;
+/** Pharmacies of the same commune within this distance of a closed one get « Fermeture d'une officine voisine ». */
+export const NEIGHBOUR_MAX_METERS = 1500;
+export const NEIGHBOURS_MAX = 8;
 
 /**
  * FINESS changes → transfer and regroupement signals (ADR 0023), then genuine openings.
@@ -174,8 +177,7 @@ async function insertTransfersAndOpenings(
   }
   for (const { id, o } of input.closedNow) {
     const same = [o.siren ? eq(organizations.siren, o.siren) : null, o.finessEj ? eq(organizations.finessEj, o.finessEj) : null].filter((x) => x !== null);
-    if (!same.length || !o.department) continue;
-    const survivors = await db
+    const survivors = !same.length || !o.department ? [] : await db
       .select({ id: organizations.id, finessEt: organizations.finessEt })
       .from(organizations)
       .where(and(or(...same), eq(organizations.department, o.department), eq(organizations.status, 'active'), eq(organizations.isDemo, false), isNull(organizations.deletedAt), sql`${organizations.id} <> ${id}`));
@@ -187,6 +189,28 @@ async function insertTransfersAndOpenings(
         source,
         evidence: { excerpt: `Regroupement : l’officine FINESS ${o.finessEt} (« ${fullAddress(o)} ») de la même société a fermé${o.closedAt ? ` le ${frDay(o.closedAt)}` : ''}`, value: o.finessEt },
         dedupKey: `${source}:transfer:${o.finessEt}:${s.finessEt}`,
+      });
+    }
+    // Neither a regroupement nor a transfer: its patients go to the pharmacies nearby (ADR 0024).
+    const replaced = input.openingCandidates.some((x) => rows.some((r) => r.organizationId === x.id && r.dedupKey === `${source}:transfer:${o.finessEt}:${x.o.finessEt}`));
+    if (survivors.length || replaced || !o.inseeCode) continue;
+    const neighbours = await db
+      .select({ id: organizations.id, lat: organizations.lat, lng: organizations.lng })
+      .from(organizations)
+      .where(and(eq(organizations.inseeCode, o.inseeCode), eq(organizations.status, 'active'), eq(organizations.isDemo, false), isNull(organizations.deletedAt), sql`${organizations.id} <> ${id}`));
+    const near = neighbours
+      .map((n) => ({ id: n.id, d: n.lat != null && n.lng != null && o.lat != null && o.lng != null ? distanceMeters({ lat: n.lat, lng: n.lng }, { lat: o.lat, lng: o.lng }) : null }))
+      .filter((n) => n.d === null || n.d <= NEIGHBOUR_MAX_METERS)
+      .sort((a, b) => (a.d ?? Infinity) - (b.d ?? Infinity))
+      .slice(0, NEIGHBOURS_MAX);
+    for (const n of near) {
+      rows.push({
+        organizationId: n.id,
+        signalTypeKey: 'nearby_pharmacy_closed',
+        occurredAt: o.closedAt ? new Date(o.closedAt) : new Date(),
+        source,
+        evidence: { excerpt: `Fermeture d’une officine voisine${n.d !== null ? ` à ${Math.max(100, Math.round(n.d / 100) * 100)} m` : ''} (FINESS ${o.finessEt}, « ${fullAddress(o)} »${o.closedAt ? `, le ${frDay(o.closedAt)}` : ''})`, value: o.finessEt },
+        dedupKey: `${source}:neighbour_closed:${o.finessEt}:${n.id}`,
       });
     }
   }
@@ -573,6 +597,9 @@ export async function applySyncOutput(db: Db, source: string, out: SyncOutput, n
           derived.push({ organizationId: id, signalTypeKey: 'new_manager_registry', occurredAt: at > now ? now : at, source, evidence: { excerpt: 'Changement de dirigeant inscrit au registre des entreprises' }, dedupKey: `new_manager:${id}:${f.managersHash.slice(0, 16)}` });
         }
         set('managers', 'managersHash', f.managersHash);
+      }
+      if (f.seniorManager) {
+        derived.push({ organizationId: id, signalTypeKey: 'senior_manager', occurredAt: now, source, evidence: { excerpt: 'Un gérant inscrit au registre des entreprises a 60 ans ou plus' }, dedupKey: `senior_manager:${id}:${(f.managersHash ?? c.managersHash ?? '').slice(0, 16)}` });
       }
       if (Object.keys(u).length > 1) updates.push(u);
     }

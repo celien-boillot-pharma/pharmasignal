@@ -10,6 +10,7 @@ import { emptyOutput, type ConnectorAdapter, type OrgFact, type SignalFact, type
  * - `vente`      → signal « Cession de fonds (BODACC) » on every known pharmacy cited (hard trigger, new owner).
  * - `collective` → liquidation: blacklist « Procédure collective »; redressement / sauvegarde: negative signal
  *                  « Redressement judiciaire » + the same blacklist for a year. Claims lists, plans… are ignored.
+ * - `modification` → legal form, capital or management changed: « Changement de structure » (ADR 0024).
  * - `dpc`        → « Dépôt des comptes »: the closing date of the financial year (`depot.dateCloture`) gives the
  *                  pharmacy's fiscal year end (MM-DD), which drives the « Clôture d'exercice dans 15 à 90 jours »
  *                  window signal (ADR 0023). Read through the Opendatasoft `exports/json` endpoint (no 10 000 offset
@@ -40,6 +41,7 @@ export interface BodaccRecord {
   commercant?: string | null;
   jugement?: string | null;
   listeetablissements?: string | null;
+  modificationsgenerales?: string | null;
   url_complete?: string | null;
 }
 
@@ -69,6 +71,16 @@ export function salePrice(r: BodaccRecord): string | null {
   return null;
 }
 
+/** What a « modification » announcement changes, when it matters for us (legal form, capital, management). */
+export function companyChanges(r: BodaccRecord): string[] {
+  const d = (parse<{ descriptif?: string }>(r.modificationsgenerales)?.descriptif ?? '').toLowerCase();
+  const out: string[] = [];
+  if (d.includes('forme juridique')) out.push('forme juridique');
+  if (d.includes('capital')) out.push('capital');
+  if (d.includes('administration')) out.push('gérance');
+  return out;
+}
+
 export type CollectiveKind = 'liquidation' | 'redressement' | null;
 /** Only the judgments that change the situation; claims lists, plan changes and other orders are ignored. */
 export function collectiveKind(r: BodaccRecord): CollectiveKind {
@@ -93,6 +105,17 @@ export function mapBodaccRecord(r: BodaccRecord): { signals: SignalFact[]; suppr
         occurredAt: `${r.dateparution}T00:00:00Z`,
         siret: siren,
         evidence: { excerpt: `Cession du fonds de commerce publiée au BODACC le ${day}${price ? ` (prix stipulé : ${price})` : ''}`, url, value: r.id },
+        dedupKey: `bodacc:${r.id}:${siren}`,
+        reviewIfUnmatched: false,
+      });
+    } else if (r.familleavis === 'modification') {
+      const what = companyChanges(r);
+      if (!what.length) continue;
+      signals.push({
+        typeKey: 'company_change',
+        occurredAt: `${r.dateparution}T00:00:00Z`,
+        siret: siren,
+        evidence: { excerpt: `Modification publiée au BODACC le ${day} : ${what.join(', ')}`, url, value: r.id },
         dedupKey: `bodacc:${r.id}:${siren}`,
         reviewIfUnmatched: false,
       });
@@ -153,8 +176,8 @@ export function dpcExportUrl(since: string): string {
 
 export function bodaccUrl(since: string, offset: number): string {
   const u = new URL(BASE);
-  u.searchParams.set('where', `(familleavis='vente' OR familleavis='collective') AND dateparution >= date'${since}' AND (search('pharmacie') OR search('officine'))`);
-  u.searchParams.set('select', 'id,dateparution,familleavis,typeavis,registre,cp,ville,commercant,jugement,listeetablissements,url_complete');
+  u.searchParams.set('where', `(familleavis='vente' OR familleavis='collective' OR familleavis='modification') AND dateparution >= date'${since}' AND (search('pharmacie') OR search('officine'))`);
+  u.searchParams.set('select', 'id,dateparution,familleavis,typeavis,registre,cp,ville,commercant,jugement,listeetablissements,modificationsgenerales,url_complete');
   u.searchParams.set('order_by', 'dateparution asc, id asc');
   u.searchParams.set('limit', String(PAGE));
   u.searchParams.set('offset', String(offset));
@@ -176,7 +199,7 @@ export const bodaccAdapter: ConnectorAdapter = {
       : isoDay(new Date(Date.now() - BACKFILL_DAYS * 86_400_000));
     let offset = 0;
     let last = cursor?.lastDate ?? null;
-    let ventes = 0, procedures = 0;
+    let ventes = 0, procedures = 0, modifications = 0;
     for (;;) {
       const page = await readJson<{ total_count: number; results: BodaccRecord[] }>(bodaccUrl(since, offset), { fetchImpl: ctx.fetch, signal: ctx.signal });
       for (const r of page.results) {
@@ -186,13 +209,14 @@ export const bodaccAdapter: ConnectorAdapter = {
         out.signals.push(...m.signals);
         out.suppressions.push(...m.suppressions);
         if (r.familleavis === 'vente') ventes += 1;
+        else if (r.familleavis === 'modification') modifications += m.signals.length ? 1 : 0;
         else if (m.suppressions.length) procedures += 1;
       }
       offset += page.results.length;
       if (page.results.length < PAGE || offset + PAGE > MAX_OFFSET) break;
       await pause(200);
     }
-    out.notes.push(`${out.read} annonce(s) BODACC depuis le ${frDate(since)} : ${ventes} cession(s), ${procedures} procédure(s) collective(s) retenue(s). Rattachement par SIREN. Source : bodacc.fr / DILA (Licence Ouverte 2.0).`);
+    out.notes.push(`${out.read} annonce(s) BODACC depuis le ${frDate(since)} : ${ventes} cession(s), ${procedures} procédure(s) collective(s), ${modifications} changement(s) de structure retenu(s). Rattachement par SIREN. Source : bodacc.fr / DILA (Licence Ouverte 2.0).`);
 
     // Accounts filings → fiscal year end (ADR 0023).
     const dpcSince = cursor?.dpcLastDate

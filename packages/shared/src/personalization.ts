@@ -37,6 +37,9 @@ const ICEBREAKERS: Record<string, (i: PersonalizationInput) => string> = {
   linkedin_new_owner: () => `J’ai vu passer votre prise de poste de pharmacien titulaire, félicitations.`,
   pharmacy_opening: (i) => `Bienvenue à ${i.organization.name}${i.organization.city ? ` à ${i.organization.city}` : ''} !`,
   pharmacy_transfer: (i) => `J’ai vu que ${i.organization.name} avait changé d’adresse récemment.`,
+  nearby_pharmacy_closed: (i) => `Avec la fermeture d’une officine voisine${i.organization.city ? ` à ${i.organization.city}` : ''}, votre activité évolue sans doute en ce moment.`,
+  company_change: (i) => `J’ai vu que ${i.organization.name} avait fait évoluer sa structure récemment.`,
+  // senior_manager: never mentioned in a message (personal), only used to time the approach.
   fiscal_year_end_window: (i) => `Votre exercice se clôture bientôt${i.organization.fiscalYearEnd ? ` (le ${i.organization.fiscalYearEnd.split('-').reverse().join('/')})` : ''}.`,
   linkedin_relevant_post: () => `Votre récent post sur LinkedIn m’a interpellé.`,
   linkedin_engagement: () => `Merci pour votre réaction à notre publication sur LinkedIn.`,

@@ -443,7 +443,7 @@ describe('Claude enrichment agent (mocked Messages API)', () => {
   });
 });
 
-import { bodaccUrl, collectiveKind, dpcExportUrl, fiscalYearEnds, mapBodaccRecord, salePrice, type BodaccRecord } from '../src/bodacc.js';
+import { bodaccUrl, collectiveKind, companyChanges, dpcExportUrl, fiscalYearEnds, mapBodaccRecord, salePrice, type BodaccRecord } from '../src/bodacc.js';
 
 describe('BODACC (shape verified on real announcements, 2026-11-30)', () => {
   const vente: BodaccRecord = {
@@ -502,6 +502,18 @@ describe('BODACC (shape verified on real announcements, 2026-11-30)', () => {
     expect(out.nextCursor).toEqual({ lastDate: '2026-11-28', dpcLastDate: '2026-11-27' });
   });
 
+  it('turns a legal form, capital or management change into « Changement de structure », ignores the rest', () => {
+    const mod = (descriptif: string) => ({ id: 'A1', dateparution: '2026-12-08', familleavis: 'modification', typeavis: 'annonce', registre: ['422122218', '422 122 218'], modificationsgenerales: JSON.stringify({ descriptif }), url_complete: 'https://www.bodacc.fr/x' });
+    expect(companyChanges(mod("Modification survenue sur l'administration, la forme juridique."))).toEqual(['forme juridique', 'gérance']);
+    const m = mapBodaccRecord(mod('Modification survenue sur le capital.'));
+    expect(m.signals).toEqual([
+      { typeKey: 'company_change', occurredAt: '2026-12-08T00:00:00Z', siret: '422122218', evidence: { excerpt: 'Modification publiée au BODACC le 08/12/2026 : capital', url: 'https://www.bodacc.fr/x', value: 'A1' }, dedupKey: 'bodacc:A1:422122218', reviewIfUnmatched: false },
+    ]);
+    expect(mapBodaccRecord(mod('transfert du siège social.')).signals).toEqual([]);
+    expect(mapBodaccRecord(mod("Cessation d'activité et dissolution de la société")).signals).toEqual([]);
+    expect(new URL(bodaccUrl('2026-09-01', 0)).searchParams.get('where')).toContain("familleavis='modification'");
+  });
+
   it('keeps the latest closing date per SIREN from the accounts filings, skipping cancellations and bad dates', () => {
     const r = (siren: string, closing: string, typeavis = 'annonce') => ({ registre: [siren, `${siren.slice(0, 3)} ${siren.slice(3, 6)} ${siren.slice(6)}`], depot: JSON.stringify({ dateCloture: closing, typeDepot: 'Comptes annuels et rapports' }), dateparution: '2026-01-10', typeavis });
     const facts = fiscalYearEnds([r('111111111', '2024-09-30'), r('111111111', '2025-09-30'), r('111111111', '2026-06-30', 'annulation'), r('222222222', '2025-02-29'), r('333333333', 'n/a'), { registre: null, depot: null, dateparution: '2026-01-10' }]);
@@ -536,6 +548,16 @@ describe('Recherche d’entreprises (shape verified on real responses, 2026-11-3
     expect(f!.managersHash).toMatch(/^[0-9a-f]{64}$/);
     expect(JSON.stringify(f)).not.toMatch(/DUPONT|Claire|1980/);
   });
+  it('flags a gérant or sole trader aged 60+, ignores cooperative members, and never carries the year', () => {
+    const now = new Date('2026-12-16T00:00:00Z');
+    const d = (annee: string, qualite: string | null) => ({ type_dirigeant: 'personne physique', nom: 'X', prenoms: 'Y', qualite, annee_de_naissance: annee });
+    expect(mapUniteLegale({ siren: '480782952', dirigeants: [d('1966', null)] }, now)).toMatchObject({ seniorManager: true });
+    expect(mapUniteLegale({ siren: '480782952', dirigeants: [d('1985', 'Gérant'), d('1960', 'Co-gérant')] }, now)).toMatchObject({ seniorManager: true });
+    expect(mapUniteLegale({ siren: '480782952', dirigeants: [d('1967', 'Président')] }, now)!.seniorManager).toBeUndefined();
+    expect(mapUniteLegale({ siren: '480782952', dirigeants: [d('1950', 'Membre'), d('1955', 'Contrôleur des comptes'), d('1980', 'Gérant')] }, now)!.seniorManager).toBeUndefined();
+    expect(JSON.stringify(mapUniteLegale({ siren: '480782952', dirigeants: [d('1958', 'Gérant')] }, now))).not.toContain('1958');
+  });
+
   it('treats a 0 revenue as confidential and a « NN » headcount as unknown', () => {
     const f = mapUniteLegale({ siren: '480782952', tranche_effectif_salarie: 'NN', finances: { '2025': { ca: 0, resultat_net: 151195 } }, dirigeants: [] });
     expect(f).toEqual({ siret: '480782952' });

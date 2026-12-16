@@ -130,4 +130,30 @@ describe.skipIf(!hasDb)('FINESS transfers and regroupements (integration, local 
     expect(near[0]!.evidence.excerpt).toContain(`l’officine FINESS ${F('02')}`);
     expect((await sigsOf('05')).map((x) => x.signalTypeKey)).toEqual(['pharmacy_opening']);
   });
+
+  it('a closure with no successor signals the pharmacies within 1.5 km of the same commune (ADR 0024)', async () => {
+    const lone = base('06', { addressLine: '2 rue Haute', lat: 48.1001, lng: -1.6, phone: '0299000006' });
+    await applySyncOutput(db, SRC, out([lone]));
+    await applySyncOutput(db, SRC, out([{ ...lone, status: 'closed', closedAt: day(-2) }]));
+    const [o1] = await db
+      .select({ id: organizations.id })
+      .from(organizations)
+      .where(eq(organizations.finessEt, F('01')));
+    const near = await db
+      .select()
+      .from(signals)
+      .where(and(eq(signals.signalTypeKey, 'nearby_pharmacy_closed'), eq(signals.organizationId, o1!.id)));
+    expect(near).toHaveLength(1);
+    expect(near[0]!.evidence.excerpt).toMatch(/^Fermeture d’une officine voisine à \d+ m \(FINESS T\d+06/);
+    const [o5] = await db
+      .select({ id: organizations.id })
+      .from(organizations)
+      .where(eq(organizations.finessEt, F('05')));
+    expect(
+      await db
+        .select()
+        .from(signals)
+        .where(and(eq(signals.signalTypeKey, 'nearby_pharmacy_closed'), eq(signals.organizationId, o5!.id))),
+    ).toHaveLength(0); // ~90 km away
+  });
 });

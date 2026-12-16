@@ -65,6 +65,14 @@ describe.skipIf(!hasDb)('reference facts on organizations (integration, local de
     expect(prov.map((p) => p.value)).toEqual(['03-31 (exercice clos le 2026-03-31)']);
   });
 
+  it('signals a manager aged 60+ once, without storing the age (ADR 0024)', async () => {
+    await applySyncOutput(db, SRC, out({ orgFacts: [{ siret: SIREN, seniorManager: true }] }));
+    await applySyncOutput(db, SRC, out({ orgFacts: [{ siret: SIREN, seniorManager: true }] }));
+    const s = await sigs('senior_manager');
+    expect(s).toHaveLength(1);
+    expect(s[0]!.evidence.excerpt).toBe('Un gérant inscrit au registre des entreprises a 60 ans ou plus');
+  });
+
   it('never goes back to an older revenue year', async () => {
     await applySyncOutput(db, SRC, out({ orgFacts: [{ siret: SIREN, lastRevenue: 500_000, revenueYear: 2023 }] }));
     expect((await row()).revenueYear).toBe(2025);

@@ -114,6 +114,8 @@ export interface OrgFact {
   fiscalYearEnd?: string;
   /** The closing date (YYYY-MM-DD) it was read from, kept as provenance. */
   fiscalYearClosedOn?: string;
+  /** A person running the company is 60 or older (the age itself is never carried). */
+  seniorManager?: boolean;
 }
 
 /**

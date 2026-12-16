@@ -30,6 +30,7 @@ interface Dirigeant {
   qualite?: string | null;
   siren?: string | null;
   denomination?: string | null;
+  annee_de_naissance?: string | null;
 }
 export interface UniteLegale {
   siren: string;
@@ -51,8 +52,25 @@ export function managersHash(d: Dirigeant[] | null | undefined): string | null {
   return keys.length ? createHash('sha256').update(keys.join('\n')).digest('hex') : null;
 }
 
+/** Who runs the pharmacy: a sole trader (no role) or a gérant / président / directeur général. Members of a
+ * cooperative, board members and auditors are ignored. */
+const LEAD_ROLE = /g[ée]rant|pr[ée]sident|directeur g[ée]n[ée]ral|titulaire|exploitant/i;
+export const SENIOR_AGE = 60;
+
+/** True when a person running the pharmacy is 60 or older (only this flag leaves the mapper, never the year). */
+export function hasSeniorManager(d: Dirigeant[] | null | undefined, now: Date): boolean {
+  const year = now.getUTCFullYear();
+  return (d ?? []).some(
+    (x) =>
+      x.type_dirigeant === 'personne physique' &&
+      (!x.qualite || LEAD_ROLE.test(x.qualite)) &&
+      /^\d{4}$/.test(x.annee_de_naissance ?? '') &&
+      year - Number(x.annee_de_naissance) >= SENIOR_AGE,
+  );
+}
+
 /** Pure mapper: one legal unit → facts (no personal data). */
-export function mapUniteLegale(u: UniteLegale): OrgFact | null {
+export function mapUniteLegale(u: UniteLegale, now = new Date()): OrgFact | null {
   if (!/^\d{9}$/.test(u.siren ?? '')) return null;
   const fact: OrgFact = { siret: u.siren };
   const years = Object.entries(u.finances ?? {})
@@ -68,6 +86,7 @@ export function mapUniteLegale(u: UniteLegale): OrgFact | null {
     fact.managersHash = h;
     fact.managersChangedAt = u.date_mise_a_jour_rne ?? null;
   }
+  if (hasSeniorManager(u.dirigeants, now)) fact.seniorManager = true;
   return fact;
 }
 
