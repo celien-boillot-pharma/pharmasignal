@@ -443,7 +443,7 @@ describe('Claude enrichment agent (mocked Messages API)', () => {
   });
 });
 
-import { bodaccUrl, collectiveKind, mapBodaccRecord, salePrice, type BodaccRecord } from '../src/bodacc.js';
+import { bodaccUrl, collectiveKind, dpcExportUrl, fiscalYearEnds, mapBodaccRecord, salePrice, type BodaccRecord } from '../src/bodacc.js';
 
 describe('BODACC (shape verified on real announcements, 2026-11-30)', () => {
   const vente: BodaccRecord = {
@@ -487,11 +487,42 @@ describe('BODACC (shape verified on real announcements, 2026-11-30)', () => {
 
   it('reads pages until the end and moves the cursor to the last publication date', async () => {
     const page = (n: number, offset: number) => ({ total_count: 101, results: Array.from({ length: n }, (_, i) => ({ ...vente, id: `A${offset + i}`, dateparution: i === n - 1 ? '2026-11-28' : '2026-11-20' })) });
-    const f = (async (url: string | URL) => jsonResponse(String(url).includes('offset=0') ? page(100, 0) : page(1, 100))) as typeof fetch;
-    const out = await adapterFor('bodacc')!.run({ secrets: {}, config: {}, fetch: f, cursor: { lastDate: '2026-11-25' } });
-    expect(out.read).toBe(101);
+    const dpc = [{ registre: ['512524471', '512 524 471'], depot: '{"dateCloture": "2026-03-31"}', dateparution: '2026-11-27', typeavis: 'annonce' }];
+    const urls: string[] = [];
+    const f = (async (url: string | URL) => {
+      urls.push(String(url));
+      if (String(url).includes('/exports/json')) return jsonResponse(dpc);
+      return jsonResponse(String(url).includes('offset=0') ? page(100, 0) : page(1, 100));
+    }) as typeof fetch;
+    const out = await adapterFor('bodacc')!.run({ secrets: {}, config: {}, fetch: f, cursor: { lastDate: '2026-11-25', dpcLastDate: '2026-11-20' } });
+    expect(out.read).toBe(102);
     expect(out.signals).toHaveLength(202);
-    expect(out.nextCursor).toEqual({ lastDate: '2026-11-28' });
+    expect(out.orgFacts).toEqual([{ siret: '512524471', fiscalYearEnd: '03-31', fiscalYearClosedOn: '2026-03-31' }]);
+    expect(new URL(urls.find((u) => u.includes('/exports/json'))!).searchParams.get('where')).toContain("dateparution >= date'2026-11-13'");
+    expect(out.nextCursor).toEqual({ lastDate: '2026-11-28', dpcLastDate: '2026-11-27' });
+  });
+
+  it('keeps the latest closing date per SIREN from the accounts filings, skipping cancellations and bad dates', () => {
+    const r = (siren: string, closing: string, typeavis = 'annonce') => ({ registre: [siren, `${siren.slice(0, 3)} ${siren.slice(3, 6)} ${siren.slice(6)}`], depot: JSON.stringify({ dateCloture: closing, typeDepot: 'Comptes annuels et rapports' }), dateparution: '2026-01-10', typeavis });
+    const facts = fiscalYearEnds([r('111111111', '2024-09-30'), r('111111111', '2025-09-30'), r('111111111', '2026-06-30', 'annulation'), r('222222222', '2025-02-29'), r('333333333', 'n/a'), { registre: null, depot: null, dateparution: '2026-01-10' }]);
+    expect(facts).toEqual([
+      { siret: '111111111', fiscalYearEnd: '09-30', fiscalYearClosedOn: '2025-09-30' },
+      { siret: '222222222', fiscalYearEnd: '02-29', fiscalYearClosedOn: '2025-02-29' },
+    ]);
+  });
+
+  it('starts the accounts filings 30 months back on the first run, through the export endpoint', async () => {
+    const urls: string[] = [];
+    const f = (async (url: string | URL) => {
+      urls.push(String(url));
+      return jsonResponse(String(url).includes('/exports/json') ? [] : { total_count: 0, results: [] });
+    }) as typeof fetch;
+    const out = await adapterFor('bodacc')!.run({ secrets: {}, config: {}, fetch: f });
+    const d = new Date();
+    d.setUTCMonth(d.getUTCMonth() - 30);
+    expect(new URL(urls.find((u) => u.includes('/exports/json'))!).searchParams.get('where')).toContain(`dateparution >= date'${d.toISOString().slice(0, 10)}'`);
+    expect(new URL(dpcExportUrl('2026-01-01')).searchParams.get('where')).toContain("familleavis='dpc'");
+    expect(out.orgFacts).toEqual([]);
   });
 });
 

@@ -1,5 +1,5 @@
 import { and, eq, inArray, isNotNull, isNull, like, or, sql } from 'drizzle-orm';
-import { adapterFor, type ConnectorContext, type OAuthStore, type OrgFact, type SyncOutput } from '@pg/connectors';
+import { adapterFor, type ConnectorContext, type OAuthStore, type OrgFact, type OrgUpsert, type SyncOutput } from '@pg/connectors';
 import type { Db } from './index.js';
 import { decryptSecret, encryptSecret } from './crypto.js';
 import { activeSuppression } from './dsl-compiler.js';
@@ -13,6 +13,7 @@ import { runEnabledScenarios } from './scenario-service.js';
 import { autoResolvePendingMatches, emailDomain, emailOwners } from './identity-service.js';
 import { checkContactEmails, markDeliveredEmails } from './email-check-service.js';
 import { refreshPartnerProximity } from './proximity-service.js';
+import { addressKey, distanceMeters, hasMoved } from './address.js';
 
 /**
  * Sync engine: runs a READ-ONLY connector and applies its output to the platform DB.
@@ -113,6 +114,88 @@ export interface ApplyStats {
   unmatchedSample: string[];
 }
 
+const fullAddress = (a: { addressLine: string | null; postalCode: string | null; city: string | null }) => [a.addressLine, [a.postalCode, a.city].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+const frDay = (d: Date | string) => new Date(d).toISOString().slice(0, 10).split('-').reverse().join('/');
+const phone9 = (p: string | null) => (p ? p.replace(/\D/g, '').slice(-9) : '');
+
+/** Window, in days, between a closure and an opening for them to count as one transfer or regroupement. */
+export const TRANSFER_WINDOW_DAYS = 120;
+/** A new pharmacy within this distance of one that closed (same commune, same window) is treated as its transfer. */
+export const TRANSFER_MAX_METERS = 1000;
+
+/**
+ * FINESS changes → transfer and regroupement signals (ADR 0023), then genuine openings.
+ * - A new FINESS opening in the commune of a pharmacy closed within ±120 days, run by the same company (SIREN, FINESS
+ *   EJ or phone) or less than 1 km away, is the transfer of that pharmacy: « Transfert » signal instead of « Ouverture ».
+ * - A pharmacy that closes while another establishment of the same company (SIREN or FINESS EJ) stays open in the same
+ *   department: « Regroupement » signal on the one that stays.
+ */
+async function insertTransfersAndOpenings(
+  db: Db,
+  source: string,
+  input: { openingCandidates: Array<{ id: string; o: OrgUpsert }>; closedNow: Array<{ id: string; o: OrgUpsert }>; moves: Array<typeof signals.$inferInsert> },
+): Promise<number> {
+  const rows: Array<typeof signals.$inferInsert> = [...input.moves];
+  for (const { id, o } of input.openingCandidates) {
+    const openedAt = new Date(o.openedAt as string);
+    const closed = o.inseeCode
+      ? await db
+          .select({ finessEt: organizations.finessEt, siren: organizations.siren, finessEj: organizations.finessEj, phone: organizations.phone, closedAt: organizations.closedAt, addressLine: organizations.addressLine, postalCode: organizations.postalCode, city: organizations.city, lat: organizations.lat, lng: organizations.lng })
+          .from(organizations)
+          .where(
+            and(
+              eq(organizations.inseeCode, o.inseeCode),
+              eq(organizations.status, 'closed'),
+              eq(organizations.isDemo, false),
+              isNull(organizations.deletedAt),
+              sql`${organizations.closedAt} between ${new Date(openedAt.getTime() - TRANSFER_WINDOW_DAYS * DAY).toISOString().slice(0, 10)} and ${new Date(openedAt.getTime() + TRANSFER_WINDOW_DAYS * DAY).toISOString().slice(0, 10)}`,
+            ),
+          )
+      : [];
+    const from = closed.find(
+      (c) =>
+        (!!o.siren && c.siren === o.siren) ||
+        (!!o.finessEj && c.finessEj === o.finessEj) ||
+        (!!phone9(o.phone) && phone9(c.phone) === phone9(o.phone)) ||
+        (c.lat != null && c.lng != null && o.lat != null && o.lng != null && distanceMeters({ lat: c.lat, lng: c.lng }, { lat: o.lat, lng: o.lng }) <= TRANSFER_MAX_METERS),
+    );
+    if (from) {
+      rows.push({
+        organizationId: id,
+        signalTypeKey: 'pharmacy_transfer',
+        occurredAt: openedAt,
+        source,
+        evidence: { excerpt: `Transfert : nouvel établissement FINESS ${o.finessEt} ouvert le ${frDay(openedAt)} à « ${fullAddress(o)} », l’officine FINESS ${from.finessEt} (« ${fullAddress(from)} ») a fermé le ${from.closedAt ? frDay(from.closedAt) : '?'}`, value: o.finessEt },
+        dedupKey: `${source}:transfer:${from.finessEt}:${o.finessEt}`,
+      });
+    } else {
+      rows.push({ organizationId: id, signalTypeKey: 'pharmacy_opening', occurredAt: openedAt, source, evidence: { excerpt: `Nouvel établissement FINESS ${o.finessEt} (catégorie 620)` }, dedupKey: `${source}:opening:${o.finessEt}` });
+    }
+  }
+  for (const { id, o } of input.closedNow) {
+    const same = [o.siren ? eq(organizations.siren, o.siren) : null, o.finessEj ? eq(organizations.finessEj, o.finessEj) : null].filter((x) => x !== null);
+    if (!same.length || !o.department) continue;
+    const survivors = await db
+      .select({ id: organizations.id, finessEt: organizations.finessEt })
+      .from(organizations)
+      .where(and(or(...same), eq(organizations.department, o.department), eq(organizations.status, 'active'), eq(organizations.isDemo, false), isNull(organizations.deletedAt), sql`${organizations.id} <> ${id}`));
+    for (const s of survivors) {
+      rows.push({
+        organizationId: s.id,
+        signalTypeKey: 'pharmacy_transfer',
+        occurredAt: o.closedAt ? new Date(o.closedAt) : new Date(),
+        source,
+        evidence: { excerpt: `Regroupement : l’officine FINESS ${o.finessEt} (« ${fullAddress(o)} ») de la même société a fermé${o.closedAt ? ` le ${frDay(o.closedAt)}` : ''}`, value: o.finessEt },
+        dedupKey: `${source}:transfer:${o.finessEt}:${s.finessEt}`,
+      });
+    }
+  }
+  if (!rows.length) return 0;
+  let created = 0;
+  for (const part of chunk(rows, 1000)) created += (await db.insert(signals).values(part).onConflictDoNothing().returning({ id: signals.id })).length;
+  return created;
+}
+
 export async function applySyncOutput(db: Db, source: string, out: SyncOutput, now = new Date()): Promise<ApplyStats> {
   const stats: ApplyStats = { meetingsUpserted: 0, contactsCreated: 0, contactsUpdated: 0, signalsCreated: 0, pendingReview: 0, organizationsCreated: 0, organizationsUpdated: 0, closed: 0, linked: 0, suppressionsAdded: 0, removed: 0, unmatched: 0, unmatchedSample: [] };
 
@@ -123,9 +206,12 @@ export async function applySyncOutput(db: Db, source: string, out: SyncOutput, n
       .from(organizations)
       .where(and(eq(organizations.isDemo, false), isNotNull(organizations.finessEt)));
     const firstImport = realCount === 0;
+    const openingCandidates: Array<{ id: string; o: OrgUpsert }> = [];
+    const closedNow: Array<{ id: string; o: OrgUpsert }> = [];
+    const moves: Array<typeof signals.$inferInsert> = [];
     for (const part of chunk(out.organizations, 1000)) {
       const existing = await db
-        .select({ id: organizations.id, finessEt: organizations.finessEt, status: organizations.status })
+        .select({ id: organizations.id, finessEt: organizations.finessEt, status: organizations.status, addressLine: organizations.addressLine, postalCode: organizations.postalCode, city: organizations.city, inseeCode: organizations.inseeCode, lat: organizations.lat, lng: organizations.lng })
         .from(organizations)
         .where(inArray(organizations.finessEt, part.map((o) => o.finessEt)));
       const byFiness = new Map(existing.map((e) => [e.finessEt, e]));
@@ -166,21 +252,31 @@ export async function applySyncOutput(db: Db, source: string, out: SyncOutput, n
           inserted.flatMap((r) => ['name', 'siret', 'address'].map((field) => ({ entity: 'organization' as const, entityId: r.id, field, value: null, source, fetchedAt: now, confidence: 1 }))),
         );
       }
-      // Opening signal: new establishment opened recently (skipped on the very first import).
+      // Opening candidates: new establishment opened recently (skipped on the very first import). Decided after the
+      // loop: a new FINESS replacing a pharmacy closed nearby is a transfer, not an opening (ADR 0023).
       if (!firstImport) {
-        const openings = inserted
-          .map((r) => ({ r, o: toInsert.find((x) => x.finessEt === r.finessEt)! }))
-          .filter(({ o }) => o.status === 'active' && o.openedAt && now.getTime() - new Date(o.openedAt).getTime() < 180 * DAY);
-        if (openings.length) {
-          await db
-            .insert(signals)
-            .values(openings.map(({ r, o }) => ({ organizationId: r.id, signalTypeKey: 'pharmacy_opening', occurredAt: new Date(o.openedAt as string), source, evidence: { excerpt: `Nouvel établissement FINESS ${o.finessEt} (catégorie 620)` }, dedupKey: `${source}:opening:${o.finessEt}` })))
-            .onConflictDoNothing();
+        for (const r of inserted) {
+          const o = toInsert.find((x) => x.finessEt === r.finessEt)!;
+          if (o.status === 'active' && o.openedAt && now.getTime() - new Date(o.openedAt).getTime() < 180 * DAY) openingCandidates.push({ id: r.id, o });
         }
       }
       for (const o of part.filter((x) => byFiness.has(x.finessEt))) {
         const e = byFiness.get(o.finessEt)!;
-        if (e.status !== 'closed' && o.status === 'closed') stats.closed += 1;
+        if (e.status !== 'closed' && o.status === 'closed') {
+          stats.closed += 1;
+          closedNow.push({ id: e.id, o });
+        }
+        // Same FINESS, new address: a transfer (ADR 0023). Rewordings and geocoding noise are ignored.
+        if (e.status === 'active' && o.status === 'active' && hasMoved(e, o)) {
+          moves.push({
+            organizationId: e.id,
+            signalTypeKey: 'pharmacy_transfer',
+            occurredAt: now,
+            source,
+            evidence: { excerpt: `Transfert : adresse modifiée dans FINESS, de « ${fullAddress(e)} » à « ${fullAddress(o)} »`, value: o.finessEt },
+            dedupKey: `${source}:transfer:${o.finessEt}:${addressKey(o.addressLine).slice(0, 80)}`,
+          });
+        }
         await db
           .update(organizations)
           .set({
@@ -204,6 +300,7 @@ export async function applySyncOutput(db: Db, source: string, out: SyncOutput, n
         stats.organizationsUpdated += 1;
       }
     }
+    stats.signalsCreated += await insertTransfersAndOpenings(db, source, { openingCandidates, closedNow, moves });
   }
 
   // 2. Resolve identifiers → organization ids (FINESS → SIRET → SIREN → HubSpot id), ADR 0002 order.
@@ -440,10 +537,10 @@ export async function applySyncOutput(db: Db, source: string, out: SyncOutput, n
       facts.set(id, { ...facts.get(id), ...f });
     }
     const ids = [...facts.keys()];
-    const current = new Map<string, { pharmacistCount: number | null; lastRevenue: number | null; revenueYear: number | null; headcountRange: string | null; managersHash: string | null }>();
+    const current = new Map<string, { pharmacistCount: number | null; lastRevenue: number | null; revenueYear: number | null; headcountRange: string | null; managersHash: string | null; fiscalYearEnd: string | null }>();
     for (const part of chunk(ids, 2000)) {
       for (const r of await db
-        .select({ id: organizations.id, pharmacistCount: organizations.pharmacistCount, lastRevenue: organizations.lastRevenue, revenueYear: organizations.revenueYear, headcountRange: organizations.headcountRange, managersHash: organizations.managersHash })
+        .select({ id: organizations.id, pharmacistCount: organizations.pharmacistCount, lastRevenue: organizations.lastRevenue, revenueYear: organizations.revenueYear, headcountRange: organizations.headcountRange, managersHash: organizations.managersHash, fiscalYearEnd: organizations.fiscalYearEnd })
         .from(organizations)
         .where(inArray(organizations.id, part)))
         current.set(r.id, r);
@@ -455,11 +552,12 @@ export async function applySyncOutput(db: Db, source: string, out: SyncOutput, n
       const c = current.get(id);
       if (!c) continue;
       const u: Record<string, unknown> & { id: string } = { id };
-      const set = (field: string, key: keyof typeof c, v: unknown) => {
+      const set = (field: string, key: keyof typeof c, v: unknown, shown?: string) => {
         if (v === undefined || v === c[key]) return;
         u[key] = v;
-        prov.push({ entity: 'organization', entityId: id, field, value: key === 'managersHash' ? null : String(v), source, fetchedAt: now, confidence: 1 });
+        prov.push({ entity: 'organization', entityId: id, field, value: key === 'managersHash' ? null : (shown ?? String(v)), source, fetchedAt: now, confidence: 1 });
       };
+      if (f.fiscalYearEnd && /^\d{2}-\d{2}$/.test(f.fiscalYearEnd)) set('fiscal_year_end', 'fiscalYearEnd', f.fiscalYearEnd, f.fiscalYearClosedOn ? `${f.fiscalYearEnd} (exercice clos le ${f.fiscalYearClosedOn})` : undefined);
       set('pharmacist_count', 'pharmacistCount', f.pharmacistCount);
       if (f.lastRevenue !== undefined && f.revenueYear !== undefined && (c.revenueYear === null || f.revenueYear >= c.revenueYear)) {
         if (c.lastRevenue && c.revenueYear !== null && f.revenueYear > c.revenueYear && f.lastRevenue > c.lastRevenue * 1.1) {

@@ -57,6 +57,14 @@ describe.skipIf(!hasDb)('reference facts on organizations (integration, local de
     expect(rg[0]!.evidence.excerpt).toBe('CA 2025 en hausse de 20 % sur 2024 (comptes publiés)');
   });
 
+  it('writes the fiscal year end from the accounts filings, with the closing date as provenance (ADR 0023)', async () => {
+    await applySyncOutput(db, SRC, out({ orgFacts: [{ siret: SIREN, fiscalYearEnd: '03-31', fiscalYearClosedOn: '2026-03-31' }] }));
+    await applySyncOutput(db, SRC, out({ orgFacts: [{ siret: SIREN, fiscalYearEnd: '03-31', fiscalYearClosedOn: '2026-03-31' }] }));
+    expect((await row()).fiscalYearEnd).toBe('03-31');
+    const prov = await db.select({ value: fieldProvenance.value }).from(fieldProvenance).where(and(eq(fieldProvenance.entityId, id), eq(fieldProvenance.field, 'fiscal_year_end')));
+    expect(prov.map((p) => p.value)).toEqual(['03-31 (exercice clos le 2026-03-31)']);
+  });
+
   it('never goes back to an older revenue year', async () => {
     await applySyncOutput(db, SRC, out({ orgFacts: [{ siret: SIREN, lastRevenue: 500_000, revenueYear: 2023 }] }));
     expect((await row()).revenueYear).toBe(2025);

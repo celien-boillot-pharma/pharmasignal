@@ -110,6 +110,10 @@ export interface OrgFact {
   managersHash?: string;
   /** Date the registry last changed (when known), used as the date of a « new manager » signal. */
   managersChangedAt?: string | null;
+  /** Fiscal year end, MM-DD (from the latest accounts filing). */
+  fiscalYearEnd?: string;
+  /** The closing date (YYYY-MM-DD) it was read from, kept as provenance. */
+  fiscalYearClosedOn?: string;
 }
 
 /**

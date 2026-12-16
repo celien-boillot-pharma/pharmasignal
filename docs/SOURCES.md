@@ -350,6 +350,7 @@
   - Fichiers bruts : https://echanges.dila.gouv.fr/OPENDATA/BODACC/ (dossiers `FluxAnneeCourante/`, `FluxHistorique/`, `Documentation/`, `Modele/`)
   - Site : https://www.bodacc.fr
 - **Accès / authentification** : anonyme, aucune clé requise (testé). Une clé Opendatasoft (`apikey`) n'est utile que pour un quota par compte. Non nécessaire ici.
+- **Dépôts des comptes → date de clôture d'exercice (ADR 0023, vérifié en direct le 2026-12-16)** : famille `dpc`, champ `depot` (JSON en texte) avec `dateCloture` (AAAA-MM-JJ) et `typeDepot`, SIREN dans `registre`. Lecture par l'endpoint `exports/json` (même filtre `where`, sans la limite des 10 000 résultats de `records`). Filtre plein texte `search('pharmacie') OR search('officine')` : 46 231 dépôts publiés depuis le 01/06/2024, 18 845 SIREN, soit **13 719 des 19 859 officines actives (69 %)**. Les autres sont surtout des entreprises individuelles (pas de dépôt de comptes) ou des sociétés dont l'annonce ne contient pas ces mots. La mention de confidentialité (`descriptif`) n'empêche pas la date de clôture.
 - **Endpoints ou fichiers utiles** :
   - `GET https://bodacc-datadila.opendatasoft.com/api/explore/v2.1/catalog/datasets/annonces-commerciales/records` : paramètres `select`, `where`, `group_by`, `order_by`, `limit`, `offset`, `refine`, `exclude` (testé).
   - `GET .../annonces-commerciales/exports/{json|csv|jsonl|parquet|xlsx…}` : export complet du résultat d'une requête, sans pagination (testé en `json`).
