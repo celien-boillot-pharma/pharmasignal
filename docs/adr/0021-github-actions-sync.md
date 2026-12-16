@@ -15,7 +15,7 @@ de 2 à 34 min (moyennes sur 20 jours : HubSpot 13 min, FINESS 14 min, RPPS 10 m
   Code de sortie 1 si un connecteur échoue, pour que GitHub le signale.
 - `.github/workflows/sync.yml` :
   - **7 h** (heure de Paris en hiver) : tous les connecteurs actifs + instantané quotidien des scores ;
-  - **12 h et 17 h** : Webflow et lemlist (simulateur, formulaires, réponses) ;
+  - **10, 12, 14, 16 et 18 h en semaine, 17 h le week-end** : HubSpot (RDV growth, clients), Webflow et lemlist. Mis à jour le 16/12/2026 : avec HubSpot une seule fois par jour, les RDV de la journée manquaient (154 affichés contre 171 dans HubSpot) ;
   - bouton « Run workflow » pour lancer tout ou une liste de connecteurs ;
   - jamais deux passages en même temps ; arrêt forcé au bout de 120 min ;
   - `LEMLIST_DRY_RUN=true` et `AUTO_PUSH_ENABLED=false` imposés : aucun envoi ne part d'un passage planifié.

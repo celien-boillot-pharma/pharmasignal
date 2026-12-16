@@ -85,7 +85,7 @@ Fonctionnement : l'API vérifie la signature (HMAC-SHA256 sur le corps brut, tol
 - Mise en place (une fois) : GitHub → dépôt → Settings → Secrets and variables → Actions → « New repository secret » :
   `DATABASE_URL` (l'adresse du pooler Supabase, comme `SUPABASE_DATABASE_URL` dans le `.env`) et `MASTER_KEY`.
 - Lancer à la main : onglet **Actions** → « Synchros planifiées » → **Run workflow** (champ vide = tout ; sinon par ex. `hubspot webflow`).
-- Horaires : 7 h (tout + instantané des scores), 12 h et 17 h (Webflow, lemlist). Heure d'hiver ; +1 h en été.
+- Horaires : 7 h (tout + instantané des scores) ; 10, 12, 14, 16 et 18 h en semaine et 17 h le week-end (HubSpot, Webflow, lemlist). Heure d'hiver ; +1 h en été.
 - Un passage en échec (croix rouge, email de GitHub) : ouvrir le passage, étape « Synchros », lire la ligne `ÉCHEC`.
   Les autres connecteurs ont quand même tourné.
 - En local, la même chose : `pnpm cli sync:run` (ou `pnpm cli sync:run hubspot`).
